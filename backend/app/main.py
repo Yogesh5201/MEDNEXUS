@@ -68,7 +68,13 @@ async def medical_chat(req: MedicalChatRequest) -> MedicalChatResponse:
         *req.context.conditions,
         *req.context.pain_observations,
     ]
-    citations, docs = retrieve_evidence(req.message, context_terms=context_terms, top_k=3)
+    history_text = " ".join(turn.content for turn in req.history[-4:])
+    citations, docs = retrieve_evidence(
+        req.message,
+        context_terms=context_terms,
+        history_text=history_text,
+        top_k=3,
+    )
 
     adapter, _, _ = await select_active_adapter()
     try:

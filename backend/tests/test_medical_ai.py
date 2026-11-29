@@ -98,6 +98,37 @@ class TestMedicalAISyntheticScenarios(unittest.TestCase):
         self.assertGreaterEqual(len(data["key_points"]), 2)
         self.assertGreaterEqual(len(data["questions_for_doctor"]), 1)
 
+    def test_fever_receives_doctor_style_intake_not_allergy_fallback(self) -> None:
+        resp = self.client.post(
+            "/api/ai/chat",
+            json={
+                "message": "i have fever",
+                "audience_mode": "public",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        reply_low = data["reply"].lower()
+        self.assertEqual(data["citations"][0]["id"], "fever-infection")
+        self.assertIn("follow-up questions", reply_low)
+        self.assertIn("seek urgent medical care", reply_low)
+        self.assertNotIn("allergic to penicillin", reply_low)
+
+    def test_followup_turn_acknowledges_temperature_and_duration(self) -> None:
+        resp = self.client.post(
+            "/api/ai/chat",
+            json={
+                "message": "102 for 2 days with body aches",
+                "audience_mode": "public",
+                "history": [{"role": "user", "content": "i have fever"}],
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn("102", data["reply"])
+        self.assertIn("2 days", data["reply"])
+        self.assertEqual(data["citations"][0]["id"], "fever-infection")
+
 
 if __name__ == "__main__":
     unittest.main()

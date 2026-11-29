@@ -68,6 +68,13 @@ interface HealthStatus {
 
 const SYNTHETIC_SCENARIOS = [
   {
+    label: 'Fever & body aches',
+    message: 'I have fever (101.5°F) since yesterday with chills and body aches.',
+    allergies: '',
+    medications: '',
+    conditions: '',
+  },
+  {
     label: 'Knee soreness after running',
     message:
       'I noticed mild aching soreness in my right knee after a 5km run yesterday. No swelling or locking.',
@@ -92,6 +99,25 @@ const SYNTHETIC_SCENARIOS = [
     conditions: 'Hypertension',
   },
 ];
+
+function renderFormattedReply(content: string) {
+  return content.split('\n').map((line, i) => {
+    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    return (
+      <div key={i} className={line.trim() === '' ? 'h-2' : 'leading-relaxed'}>
+        {parts.map((part, j) =>
+          part.startsWith('**') && part.endsWith('**') ? (
+            <strong key={j} className="font-semibold text-[#00d4aa]">
+              {part.slice(2, -2)}
+            </strong>
+          ) : (
+            <span key={j}>{part}</span>
+          ),
+        )}
+      </div>
+    );
+  });
+}
 
 const SAMPLE_SYNTHETIC_NOTE =
   'Synthetic Outpatient Visit Summary: Patient seen for mild right knee soreness following a 5km run. Physical exam showed full range of motion without joint swelling or instability. Recommended rest, gradual return to activity, and follow-up if pain persists beyond 7 days or swelling develops.';
@@ -184,6 +210,12 @@ export default function MedicalAIClient() {
           meta: data as MedicalChatResponse,
         };
         setMessages([...nextMessages, aiMsg]);
+        setHealth((prev) => ({
+          ...prev,
+          backend_connected: true,
+          ollama_available: data.provider_used === 'ollama-local',
+          active_adapter: data.provider_used,
+        }));
         recordActivity({
           label: 'Consulted Medical AI',
           detail: trimmed.slice(0, 48),
@@ -444,8 +476,10 @@ export default function MedicalAIClient() {
                           </div>
                         )}
 
-                      <div className="whitespace-pre-line text-xs md:text-sm">
-                        {msg.content}
+                      <div className="text-xs md:text-sm space-y-0.5">
+                        {msg.role === 'assistant'
+                          ? renderFormattedReply(msg.content)
+                          : msg.content}
                       </div>
 
                       {/* Metadata for Assistant replies */}

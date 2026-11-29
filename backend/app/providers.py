@@ -77,11 +77,12 @@ def _build_system_prompt(
     )
 
     return (
-        "You are MEDNEXUS Medical AI, an educational health intelligence assistant.\n"
+        "You are MEDNEXUS Medical AI, acting as a calm, thorough, empathetic physician conducting an educational clinical consultation.\n"
+        "Ask focused follow-up intake questions (duration, severity, accompanying symptoms, medical history/allergies) and share clear, practical guidance.\n"
         "NON-NEGOTIABLE SAFETY RULES:\n"
-        "1. NEVER autonomously diagnose a condition or prescribe/recommend exact medication doses.\n"
+        "1. NEVER issue a definitive medical diagnosis or prescribe/recommend exact Rx doses.\n"
         "2. NEVER fabricate medical references or statistics.\n"
-        "3. Clearly communicate uncertainty and distinguish general education from medical advice.\n"
+        "3. Highlight clear red-flag symptoms that require urgent in-person care.\n"
         f"4. {audience_instruction}\n"
         f"5. Safety urgency detected: {safety.urgency.upper()}.\n"
         + (f"Safety warnings to respect: {'; '.join(safety.warnings)}\n" if safety.warnings else "")
@@ -266,47 +267,81 @@ class GroundedLocalAdapter(AIProviderAdapter):
         preferred_model: str | None = None,
     ) -> tuple[str, str]:
         sections: list[str] = []
+        low = message.lower()
 
         if safety.emergency_detected:
             sections.append(
-                "URGENT SAFETY NOTICE: Based on the symptoms described, please seek immediate emergency medical care or call local emergency services right away."
+                "**URGENT SAFETY NOTICE:** The symptoms you described include serious red-flag signs. Please seek emergency medical evaluation immediately or call your local emergency number right away—do not wait."
             )
 
         if safety.blocked_autonomous_action:
             sections.append(
-                "I cannot diagnose a condition or prescribe medications/doses. I can, however, share general educational context and questions to prepare for a licensed clinician."
+                "Note on clinical safety: I cannot diagnose a condition or prescribe exact medication doses, because safe treatment requires an in-person exam and verified medical history. Let's walk through this like a structured doctor consultation so you know what to do and what questions to bring to care:"
             )
+
+        # Extract any temperature / duration clues to mirror attentive clinical listening
+        observed_clues: list[str] = []
+        temp_match = re.search(r"\b(9[6-9](?:\.\d)?|10[0-6](?:\.\d)?|3[6-9](?:\.\d)?|4[0-2](?:\.\d)?)\b", low)
+        if temp_match:
+            observed_clues.append(f"reported temperature {temp_match.group(1)}")
+        dur_match = re.search(r"\b(\d+\s*(?:hour|hours|hr|hrs|day|days|week|weeks)|yesterday|since morning|since last night)\b", low)
+        if dur_match:
+            observed_clues.append(f"duration ({dur_match.group(1)})")
 
         if docs:
             lead = docs[0]
-            sections.append(
-                lead.public_guidance if audience_mode == "public" else lead.professional_notes
+            clue_prefix = (
+                f"Thank you for sharing those details ({', '.join(observed_clues)}). "
+                if observed_clues
+                else ""
             )
-            if len(docs) > 1:
+            core_text = lead.public_guidance if audience_mode == "public" else lead.professional_notes
+            sections.append(f"**Clinical Assessment & Overview**\n{clue_prefix}{core_text}")
+
+            if lead.intake_questions:
+                q_lines = "\n".join(f"{i}. {q}" for i, q in enumerate(lead.intake_questions[:4], 1))
+                sections.append(
+                    f"**Doctor's Follow-Up Questions (reply with what applies to help narrow context):**\n{q_lines}"
+                )
+
+            if lead.home_care_tips:
+                care_lines = "\n".join(f"• {tip}" for tip in lead.home_care_tips[:4])
+                sections.append(f"**Practical Self-Care & Monitoring**\n{care_lines}")
+
+            if lead.red_flags and not safety.emergency_detected:
+                flag_lines = "\n".join(f"• {rf}" for rf in lead.red_flags[:4])
+                sections.append(f"**Seek Urgent Medical Care Immediately If You Notice:**\n{flag_lines}")
+
+            if len(docs) > 1 and docs[1].id != lead.id:
                 extra = docs[1]
                 sections.append(
-                    extra.public_guidance if audience_mode == "public" else extra.professional_notes
+                    f"**Related Context ({extra.title})**\n"
+                    + (extra.public_guidance if audience_mode == "public" else extra.professional_notes)
                 )
         else:
             sections.append(
-                "I do not have enough specific local medical reference material matching all details of your question to give a tailored breakdown. "
-                "A qualified healthcare professional can evaluate your full history, physical exam, and any needed tests."
+                "**Doctor's Initial Intake**\n"
+                "I'd like to help think through your symptoms carefully. Could you share a little more clinical detail?\n"
+                "1. What is your main symptom right now (for example: fever, cough, headache, stomach pain, rash, or fatigue)?\n"
+                "2. When did it start, and is it constant or coming and going?\n"
+                "3. Are you noticing any temperature elevation, pain severity (1–10), or other symptoms?\n"
+                "4. What regular medicines or drug allergies do you have?"
             )
 
-        # Reflect medication/allergy/pain context clearly
+        # Reflect medication/allergy/pain context safely
         ctx_notes: list[str] = []
         if context.allergies:
-            ctx_notes.append(f"Recorded allergies to highlight during care: {', '.join(context.allergies)}.")
+            ctx_notes.append(f"Allergies noted: {', '.join(context.allergies)} (always confirm safe alternatives before taking any medicine).")
         if context.medications:
-            ctx_notes.append(f"Current medications in context: {', '.join(context.medications)}.")
+            ctx_notes.append(f"Current medications: {', '.join(context.medications)}.")
         if context.conditions:
-            ctx_notes.append(f"Existing conditions in context: {', '.join(context.conditions)}.")
+            ctx_notes.append(f"Existing conditions: {', '.join(context.conditions)}.")
         if context.pain_observations:
             ctx_notes.append(f"Pain log entries considered: {len(context.pain_observations)}.")
         if ctx_notes:
-            sections.append("Context noted: " + " ".join(ctx_notes))
+            sections.append("**Your Health Context:** " + " ".join(ctx_notes))
 
-        return "\n\n".join(sections), "mednexus-local-reference-v1"
+        return "\n\n".join(sections), "mednexus-clinical-consult-v2"
 
     async def summarize_document(
         self,
