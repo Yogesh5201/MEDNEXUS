@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -34,25 +34,70 @@ function setupStudioEnvironment(gl: THREE.WebGLRenderer, scene: THREE.Scene) {
   pmrem.dispose();
 }
 
+function computeLiveOrientationLabel(
+  camera: THREE.Camera,
+  target: THREE.Vector3,
+): string {
+  const dir = camera.position.clone().sub(target);
+  if (dir.lengthSq() < 1e-6) return 'Anterior View (Front)';
+  dir.normalize();
+  if (dir.y > 0.78) return 'Superior View (Top)';
+  if (dir.y < -0.78) return 'Inferior View (Bottom)';
+  const azDeg = (Math.atan2(dir.x, dir.z) * 180) / Math.PI;
+  if (Math.abs(azDeg) <= 22) return 'Anterior View (Front)';
+  if (Math.abs(azDeg) >= 158) return 'Posterior View (Back)';
+  if (azDeg > 68 && azDeg < 112) return 'Left Lateral View';
+  if (azDeg < -68 && azDeg > -112) return 'Right Lateral View';
+  if (azDeg > 0 && azDeg < 90) return 'Anterior Left Oblique';
+  if (azDeg < 0 && azDeg > -90) return 'Anterior Right Oblique';
+  if (azDeg >= 90) return 'Posterior Left Oblique';
+  return 'Posterior Right Oblique';
+}
+
 function CameraRig({
   controlsRef,
+  onOrientationChange,
 }: {
   controlsRef: React.RefObject<OrbitControlsImpl | null>;
+  onOrientationChange: (label: string) => void;
 }) {
   const { camera } = useThree();
   const viewMode = useAnatomyStore((s) => s.viewMode);
   const cameraResetNonce = useAnatomyStore((s) => s.cameraResetNonce);
+  const focusTarget = useAnatomyStore((s) => s.focusTarget);
 
   const isTransitioning = useRef(false);
   const desiredPos = useRef(new THREE.Vector3(0, 0.04, 2.75));
   const desiredTarget = useRef(new THREE.Vector3(0, 0, 0));
+  const lastLabelRef = useRef('Anterior View (Front)');
 
   useEffect(() => {
     const pos = VIEW_POSITIONS[viewMode];
     desiredPos.current.set(pos[0], pos[1], pos[2]);
     desiredTarget.current.set(0, 0, 0);
     isTransitioning.current = true;
-  }, [viewMode, cameraResetNonce]);
+    const lbl = VIEW_ORIENTATION_LABELS[viewMode];
+    lastLabelRef.current = lbl;
+    onOrientationChange(lbl);
+  }, [viewMode, cameraResetNonce, onOrientationChange]);
+
+  // Smoothly focus/zoom onto searched or selected structure while preserving direction feel
+  useEffect(() => {
+    if (!focusTarget) return;
+    const targetVec = new THREE.Vector3(...focusTarget.position);
+    const currentDir = camera.position
+      .clone()
+      .sub(controlsRef.current?.target ?? new THREE.Vector3(0, 0, 0));
+    if (currentDir.lengthSq() < 0.001) {
+      currentDir.set(0, 0.08, 1);
+    }
+    currentDir.normalize();
+
+    const dist = Math.max(0.42, Math.min(2.1, focusTarget.radius * 5.2 + 0.32));
+    desiredTarget.current.copy(targetVec);
+    desiredPos.current.copy(targetVec).addScaledVector(currentDir, dist);
+    isTransitioning.current = true;
+  }, [focusTarget, camera, controlsRef]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -67,6 +112,17 @@ function CameraRig({
   }, [controlsRef]);
 
   useFrame((_, delta) => {
+    if (controlsRef.current) {
+      const nextLabel = computeLiveOrientationLabel(
+        camera,
+        controlsRef.current.target,
+      );
+      if (nextLabel !== lastLabelRef.current) {
+        lastLabelRef.current = nextLabel;
+        onOrientationChange(nextLabel);
+      }
+    }
+
     if (!isTransitioning.current || !controlsRef.current) return;
     const lerpFactor = Math.min(1, delta * 5.5);
 
@@ -102,14 +158,17 @@ function SceneLoader() {
 export default function AnatomyScene() {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const selectPart = useAnatomyStore((s) => s.selectPart);
-  const viewMode = useAnatomyStore((s) => s.viewMode);
+  const sexConfig = useAnatomyStore((s) => s.sexConfig);
   const loadingSystems = useAnatomyStore((s) => s.loadingSystems);
+  const [orientationLabel, setOrientationLabel] = useState(
+    VIEW_ORIENTATION_LABELS.front,
+  );
 
   return (
     <div className="absolute inset-0">
       <Suspense fallback={<SceneLoader />}>
         <Canvas
-          shadows
+          shadows={{ type: THREE.PCFShadowMap }}
           camera={{ position: [0, 0.04, 2.75], fov: 38, near: 0.02, far: 40 }}
           gl={{
             alpha: true,
@@ -135,7 +194,10 @@ export default function AnatomyScene() {
           <directionalLight position={[-2.2, 1.6, -2.5]} intensity={1.0} color="#9fd0ff" />
 
           <RealHumanBodyModel />
-          <CameraRig controlsRef={controlsRef} />
+          <CameraRig
+            controlsRef={controlsRef}
+            onOrientationChange={setOrientationLabel}
+          />
 
           <OrbitControls
             ref={controlsRef}
@@ -145,22 +207,24 @@ export default function AnatomyScene() {
             autoRotate={false}
             enableDamping={true}
             dampingFactor={0.08}
-            minDistance={0.25}
+            minDistance={0.22}
             maxDistance={5.5}
             target={[0, 0, 0]}
           />
         </Canvas>
       </Suspense>
 
-      {/* Top-left anatomical orientation indicator + lazy-load indicator */}
+      {/* Top-left anatomical orientation indicator + interaction hint + lazy-load indicator */}
       <div className="absolute top-3 left-3 z-10 pointer-events-none hidden sm:flex flex-col gap-1.5">
-        <div className="px-2.5 py-1 rounded-lg bg-[#131b2e]/85 border border-[#1e293b] backdrop-blur-sm text-[10px] text-[#cbd5e1] font-medium">
-          {VIEW_ORIENTATION_LABELS[viewMode]}
+        <div className="px-2.5 py-1 rounded-lg bg-[#131b2e]/85 border border-[#1e293b] backdrop-blur-sm text-[10px] text-[#cbd5e1] font-medium w-fit">
+          {sexConfig === 'female' ? 'Female Anatomy' : 'Male Anatomy'} • {orientationLabel}
         </div>
+        <span className="hidden xl:block text-[10px] text-[#64748b] pl-0.5">
+          Drag to rotate • Scroll to zoom • Right-drag to pan • Click structure
+        </span>
         {loadingSystems.length > 0 && (
-          <div className="px-2.5 py-1 rounded-lg bg-[#131b2e]/90 border border-[#00d4aa]/40 text-[10px] text-[#00d4aa] flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#00d4aa] animate-ping" />
-            <span>Loading {loadingSystems.join(', ')}...</span>
+          <div className="px-2.5 py-1 rounded-lg bg-[#00d4aa]/15 border border-[#00d4aa]/40 text-[10px] text-[#00d4aa] font-medium w-fit">
+            Loading 3D anatomical layers...
           </div>
         )}
       </div>

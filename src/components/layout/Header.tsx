@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Search, ShieldCheck, X } from 'lucide-react';
 import {
   buildSelectedPartInfo,
+  isPartActiveForSex,
   loadAnatomyCatalog,
 } from '@/components/anatomy/anatomy-loader';
 import { useAnatomyStore } from '@/store/anatomy-store';
@@ -22,11 +23,14 @@ const PAGE_TITLES: Record<string, string> = {
 export default function Header() {
   const pathname = usePathname();
   const router = useRouter();
+  const sexConfig = useAnatomyStore((s) => s.sexConfig);
   const audienceMode = useAnatomyStore((s) => s.audienceMode);
   const systemVisibility = useAnatomyStore((s) => s.systemVisibility);
   const setAudienceMode = useAnatomyStore((s) => s.setAudienceMode);
+  const setActiveSystem = useAnatomyStore((s) => s.setActiveSystem);
   const toggleSystemVisibility = useAnatomyStore((s) => s.toggleSystemVisibility);
   const selectPart = useAnatomyStore((s) => s.selectPart);
+  const requestFocusPart = useAnatomyStore((s) => s.requestFocusPart);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -44,9 +48,12 @@ export default function Header() {
 
   const matches = useMemo(() => {
     if (!catalog) return [];
+    const activeParts = catalog.parts.filter((item) =>
+      isPartActiveForSex(item, sexConfig),
+    );
     const q = query.trim().toLowerCase();
-    if (!q) return catalog.parts.slice(0, 8);
-    return catalog.parts
+    if (!q) return activeParts.slice(0, 8);
+    return activeParts
       .filter(
         (item) =>
           item.name.toLowerCase().includes(q) ||
@@ -55,14 +62,16 @@ export default function Header() {
           item.id.toLowerCase().includes(q),
       )
       .slice(0, 12);
-  }, [query, catalog]);
+  }, [query, catalog, sexConfig]);
 
   const handleSelectResult = (part: CatalogPart) => {
     if (!catalog) return;
+    setActiveSystem(part.system);
     if (!systemVisibility[part.system]) {
       toggleSystemVisibility(part.system);
     }
-    selectPart(buildSelectedPartInfo(part, catalog));
+    selectPart(buildSelectedPartInfo(part, catalog, sexConfig));
+    requestFocusPart(part.id);
     setSearchOpen(false);
     setQuery('');
     if (pathname !== '/anatomy') {
@@ -87,7 +96,7 @@ export default function Header() {
           aria-label="Search anatomy"
         >
           <Search className="w-3.5 h-3.5 text-[#00d4aa]" />
-          <span className="hidden sm:inline">Search 934 anatomical structures...</span>
+          <span className="hidden sm:inline">Search anatomical structures...</span>
         </button>
 
         <button
@@ -190,8 +199,9 @@ export default function Header() {
             </button>
           </div>
           <p className="text-xs text-[#94a3b8] leading-relaxed mb-2">
-            3D anatomy assets derive from BodyParts3D (DBCLS) under CC BY-SA 4.0. Single adult male
-            reference model for educational exploration only; not clinically validated.
+            Dual-sex (Male &amp; Female) 3D anatomy assets derive from BodyParts3D (DBCLS,
+            CC BY-SA 4.0) and NIH HuBMAP Human Reference Atlas (CC BY 4.0). Educational visualization
+            only; not clinically validated.
           </p>
           <p className="text-[11px] text-[#64748b] leading-relaxed">
             Never use this tool for medical diagnosis or treatment decisions. Consult a qualified

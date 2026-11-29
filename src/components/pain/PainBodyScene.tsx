@@ -7,7 +7,8 @@ import { Html, OrbitControls } from '@react-three/drei';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { RotateCcw } from 'lucide-react';
-import { loadSystemModel } from '@/components/anatomy/anatomy-loader';
+import { cloneModelFile } from '@/components/anatomy/anatomy-loader';
+import { useAnatomyStore } from '@/store/anatomy-store';
 import { usePainStore } from '@/store/pain-store';
 import type { PainLocation, ViewMode } from '@/types/anatomy';
 
@@ -137,6 +138,7 @@ function PainMarker({
 }
 
 function InteractivePainBody() {
+  const sexConfig = useAnatomyStore((s) => s.sexConfig);
   const entries = usePainStore((s) => s.entries);
   const selectedEntryId = usePainStore((s) => s.selectedEntryId);
   const draftPosition = usePainStore((s) => s.draftPosition);
@@ -148,11 +150,13 @@ function InteractivePainBody() {
 
   useEffect(() => {
     let active = true;
-    loadSystemModel('integumentary')
-      .then((group) => {
+    const modelKey =
+      sexConfig === 'female' ? 'integumentary_female' : 'integumentary';
+    cloneModelFile(modelKey)
+      .then((cloned) => {
         if (!active) return;
-        const cloned = group.clone();
         cloned.traverse((obj) => {
+          obj.visible = true;
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             mesh.material = new THREE.MeshPhysicalMaterial({
@@ -169,7 +173,7 @@ function InteractivePainBody() {
       active = false;
       document.body.style.cursor = 'auto';
     };
-  }, []);
+  }, [sexConfig]);
 
   const handleSurfaceClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
@@ -238,12 +242,14 @@ const VIEW_MODES: { id: ViewMode; label: string }[] = [
 
 export default function PainBodyScene() {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const sexConfig = useAnatomyStore((s) => s.sexConfig);
+  const setSexConfig = useAnatomyStore((s) => s.setSexConfig);
   const viewMode = usePainStore((s) => s.viewMode);
   const setViewMode = usePainStore((s) => s.setViewMode);
   const resetCamera = usePainStore((s) => s.resetCamera);
 
   return (
-    <div className="relative w-full h-full min-h-[380px] bg-[#0a0e1a]">
+    <div className="absolute inset-0 bg-[#0a0e1a]">
       <Suspense
         fallback={
           <div className="absolute inset-0 flex items-center justify-center text-xs text-[#64748b]">
@@ -252,6 +258,7 @@ export default function PainBodyScene() {
         }
       >
         <Canvas
+          shadows={{ type: THREE.PCFShadowMap }}
           camera={{ position: [0, 0.04, 2.75], fov: 38, near: 0.02, far: 40 }}
           gl={{
             alpha: true,
@@ -280,8 +287,28 @@ export default function PainBodyScene() {
         </Canvas>
       </Suspense>
 
-      {/* Top instruction overlay */}
-      <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      {/* Top instruction overlay + Male/Female body selector */}
+      <div className="absolute top-4 left-4 right-4 flex flex-wrap items-center gap-2 pointer-events-none">
+        <div
+          role="group"
+          aria-label="Pain body sex configuration"
+          className="pointer-events-auto inline-flex items-center p-0.5 rounded-lg bg-[#131b2e]/95 border border-[#2d3a52]"
+        >
+          {(['male', 'female'] as const).map((sex) => (
+            <button
+              key={sex}
+              type="button"
+              onClick={() => setSexConfig(sex)}
+              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors ${
+                sexConfig === sex
+                  ? 'bg-[#00d4aa] text-[#0a0e1a]'
+                  : 'text-[#94a3b8] hover:text-white'
+              }`}
+            >
+              {sex === 'male' ? 'Male' : 'Female'}
+            </button>
+          ))}
+        </div>
         <div className="px-3 py-1.5 rounded-lg bg-[#131b2e]/90 border border-[#1e293b] backdrop-blur-sm">
           <span className="text-[11px] text-[#cbd5e1]">
             Click directly on the 3D body to place a pain marker • Drag to rotate

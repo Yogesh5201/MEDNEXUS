@@ -24,11 +24,13 @@ import type { AnatomyCatalog } from '@/types/anatomy';
 type TabKey = 'overview' | 'hierarchy' | 'related';
 
 export default function StructureInfoPanel() {
+  const sexConfig = useAnatomyStore((s) => s.sexConfig);
   const selectedPart = useAnatomyStore((s) => s.selectedPart);
   const audienceMode = useAnatomyStore((s) => s.audienceMode);
   const isolatedPartIds = useAnatomyStore((s) => s.isolatedPartIds);
   const hiddenPartIds = useAnatomyStore((s) => s.hiddenPartIds);
   const selectPart = useAnatomyStore((s) => s.selectPart);
+  const requestFocusPart = useAnatomyStore((s) => s.requestFocusPart);
   const setAudienceMode = useAnatomyStore((s) => s.setAudienceMode);
   const isolateParts = useAnatomyStore((s) => s.isolateParts);
   const hidePart = useAnatomyStore((s) => s.hidePart);
@@ -79,20 +81,27 @@ export default function StructureInfoPanel() {
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
         <div>
-          <span
-            className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border mb-2"
-            style={{
-              backgroundColor: `${systemInfo?.color ?? '#00d4aa'}20`,
-              borderColor: `${systemInfo?.color ?? '#00d4aa'}55`,
-              color: systemInfo?.color ?? '#00d4aa',
-            }}
-          >
+          <div className="flex flex-wrap items-center gap-1.5 mb-2">
             <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ backgroundColor: systemInfo?.color ?? '#00d4aa' }}
-            />
-            {systemInfo?.name ?? selectedPart.system}
-          </span>
+              className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border"
+              style={{
+                backgroundColor: `${systemInfo?.color ?? '#00d4aa'}20`,
+                borderColor: `${systemInfo?.color ?? '#00d4aa'}55`,
+                color: systemInfo?.color ?? '#00d4aa',
+              }}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ backgroundColor: systemInfo?.color ?? '#00d4aa' }}
+              />
+              {systemInfo?.name ?? selectedPart.system}
+            </span>
+            {selectedPart.sex && selectedPart.sex !== 'shared' && (
+              <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#1a2342] text-[#cbd5e1] border border-[#2d3a52]">
+                {selectedPart.sex === 'female' ? 'Female Anatomy' : 'Male Anatomy'}
+              </span>
+            )}
+          </div>
           <h3 className="text-lg font-bold text-white leading-tight">
             {selectedPart.name}
           </h3>
@@ -348,7 +357,10 @@ export default function StructureInfoPanel() {
                   key={rel.id}
                   type="button"
                   onClick={() => {
-                    if (catalog) selectPart(buildSelectedPartInfo(rel, catalog));
+                    if (catalog) {
+                      selectPart(buildSelectedPartInfo(rel, catalog, sexConfig));
+                      requestFocusPart(rel.id);
+                    }
                   }}
                   className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[#131b2e] border border-[#1e293b] hover:border-[#00d4aa]/50 text-left transition-colors"
                 >
@@ -367,10 +379,9 @@ export default function StructureInfoPanel() {
         </div>
       )}
 
-      {/* Educational Attribution */}
+      {/* Educational Attribution & Honest Scope */}
       <div className="mt-auto pt-3 border-t border-[#1e293b] text-[10px] text-[#64748b] leading-relaxed">
-        Adapted from BodyParts3D (DBCLS) under CC BY-SA 4.0. Educational reference only — not
-        clinically validated.
+        Adapted from BodyParts3D (CC BY-SA 4.0) &amp; NIH HuBMAP HRA (CC BY 4.0). Bulbourethral glands, vulva, mammary glands, thyroid/parathyroid, tonsils, lymphatic vessels &amp; peripheral nerves are omitted rather than fabricated.
       </div>
     </div>
   );

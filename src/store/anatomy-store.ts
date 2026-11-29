@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  AnatomySexConfig,
   AnatomySystem,
   AnatomyVisualizationMode,
   AnatomyStoreData,
@@ -21,34 +22,53 @@ export const ALL_SYSTEMS: AnatomySystem[] = [
   'integumentary',
 ];
 
+const INTERNAL_BODY_SYSTEMS: AnatomySystem[] = [
+  'integumentary',
+  'skeletal',
+  'muscular',
+  'nervous',
+  'cardiovascular',
+  'respiratory',
+  'digestive',
+  'endocrine',
+  'urinary',
+  'lymphatic',
+];
+
+/**
+ * Maps each high-level visualization mode to its enabled systems.
+ * Crucial unified-anatomy invariant: selecting any internal system keeps
+ * ALL other body systems softly rendered in background context rather than
+ * removing the rest of the human body.
+ */
 export const MODE_SYSTEMS: Record<AnatomyVisualizationMode, AnatomySystem[]> = {
+  all: [...INTERNAL_BODY_SYSTEMS],
   external: ['integumentary'],
-  skeleton: ['skeletal'],
-  muscular: ['muscular', 'skeletal'],
-  organs: [
-    'cardiovascular',
-    'respiratory',
-    'digestive',
-    'urinary',
-    'endocrine',
-    'lymphatic',
-  ],
-  nervous: ['nervous'],
-  cardiovascular: ['cardiovascular'],
-  respiratory: ['respiratory'],
-  digestive: ['digestive'],
-  all: [
-    'integumentary',
-    'skeletal',
-    'muscular',
-    'nervous',
-    'cardiovascular',
-    'respiratory',
-    'digestive',
-    'endocrine',
-    'urinary',
-    'lymphatic',
-  ],
+  skeleton: [...INTERNAL_BODY_SYSTEMS],
+  muscular: [...INTERNAL_BODY_SYSTEMS],
+  nervous: [...INTERNAL_BODY_SYSTEMS],
+  cardiovascular: [...INTERNAL_BODY_SYSTEMS],
+  respiratory: [...INTERNAL_BODY_SYSTEMS],
+  digestive: [...INTERNAL_BODY_SYSTEMS],
+  urinary: [...INTERNAL_BODY_SYSTEMS],
+  endocrine: [...INTERNAL_BODY_SYSTEMS],
+  lymphatic: [...INTERNAL_BODY_SYSTEMS],
+  reproductive: [...INTERNAL_BODY_SYSTEMS, 'reproductive'],
+};
+
+const MODE_TO_ACTIVE_SYSTEM: Record<AnatomyVisualizationMode, AnatomySystem | null> = {
+  all: null,
+  external: 'integumentary',
+  skeleton: 'skeletal',
+  muscular: 'muscular',
+  nervous: 'nervous',
+  cardiovascular: 'cardiovascular',
+  respiratory: 'respiratory',
+  digestive: 'digestive',
+  urinary: 'urinary',
+  endocrine: 'endocrine',
+  lymphatic: 'lymphatic',
+  reproductive: 'reproductive',
 };
 
 export function visibilityForMode(
@@ -61,20 +81,24 @@ export function visibilityForMode(
 }
 
 const DEFAULT_DATA: AnatomyStoreData = {
-  visualizationMode: 'external',
+  sexConfig: 'male',
+  visualizationMode: 'all',
   activeSystem: null,
   selectedStructure: null,
   selectedPart: null,
   hoveredStructure: null,
   viewMode: 'front',
-  systemVisibility: visibilityForMode('external'),
+  systemVisibility: visibilityForMode('all'),
   showLabels: true,
-  opacity: 1.0,
+  opacity: 0.96,
+  backgroundOpacity: 0.14,
   isolatedPartIds: null,
   hiddenPartIds: [],
   loadingSystems: [],
   audienceMode: 'public',
   cameraResetNonce: 0,
+  focusTarget: null,
+  pendingFocusPartId: null,
   recentActivity: [],
 };
 
@@ -94,32 +118,43 @@ function makeActivityEntry(
 export const useAnatomyStore = create<AnatomyStoreState>((set) => ({
   ...DEFAULT_DATA,
 
+  setSexConfig: (sex: AnatomySexConfig) =>
+    set((state) => {
+      if (state.sexConfig === sex) return state;
+      const clearSexSpecificSelection =
+        state.selectedPart?.sex === 'male' ||
+        state.selectedPart?.sex === 'female';
+      return {
+        sexConfig: sex,
+        isolatedPartIds: null,
+        hiddenPartIds: [],
+        selectedPart: clearSexSpecificSelection ? null : state.selectedPart,
+        selectedStructure: null,
+        pendingFocusPartId: null,
+        recentActivity: [
+          makeActivityEntry({
+            label: `Switched model: ${sex === 'female' ? 'Female Anatomy' : 'Male Anatomy'}`,
+            detail: 'Dual-sex anatomy switch',
+            href: '/anatomy',
+          }),
+          ...state.recentActivity.slice(0, 7),
+        ],
+      };
+    }),
+
   setVisualizationMode: (mode) =>
     set((state) => ({
       visualizationMode: mode,
-      activeSystem:
-        mode === 'skeleton'
-          ? 'skeletal'
-          : mode === 'muscular'
-            ? 'muscular'
-            : mode === 'nervous'
-              ? 'nervous'
-              : mode === 'cardiovascular'
-                ? 'cardiovascular'
-                : mode === 'respiratory'
-                  ? 'respiratory'
-                  : mode === 'digestive'
-                    ? 'digestive'
-                    : null,
+      activeSystem: MODE_TO_ACTIVE_SYSTEM[mode],
       systemVisibility: visibilityForMode(mode),
       isolatedPartIds: null,
       selectedPart: null,
       selectedStructure: null,
-      opacity: mode === 'all' ? 0.92 : 1.0,
+      opacity: mode === 'all' ? 0.96 : 1.0,
       recentActivity: [
         makeActivityEntry({
-          label: `Switched view: ${mode}`,
-          detail: 'Anatomy Studio mode',
+          label: `Focused system: ${mode}`,
+          detail: 'Unified Anatomy Studio',
           href: '/anatomy',
         }),
         ...state.recentActivity.slice(0, 7),
@@ -127,14 +162,31 @@ export const useAnatomyStore = create<AnatomyStoreState>((set) => ({
     })),
 
   setActiveSystem: (system) =>
-    set((state) => ({
-      activeSystem: system,
-      selectedPart: null,
-      selectedStructure: null,
-      systemVisibility: system
-        ? { ...state.systemVisibility, [system]: true }
-        : state.systemVisibility,
-    })),
+    set(() => {
+      if (!system) {
+        return {
+          activeSystem: null,
+          visualizationMode: 'all',
+          systemVisibility: visibilityForMode('all'),
+          selectedPart: null,
+          selectedStructure: null,
+        };
+      }
+      const nextMode: AnatomyVisualizationMode =
+        system === 'integumentary'
+          ? 'external'
+          : system === 'skeletal'
+            ? 'skeleton'
+            : (system as AnatomyVisualizationMode);
+      return {
+        activeSystem: system,
+        visualizationMode: nextMode,
+        systemVisibility: visibilityForMode(nextMode),
+        selectedPart: null,
+        selectedStructure: null,
+        opacity: 1.0,
+      };
+    }),
 
   selectStructure: (structure) =>
     set((state) => ({
@@ -172,7 +224,7 @@ export const useAnatomyStore = create<AnatomyStoreState>((set) => ({
 
   setHoveredStructure: (id) => set({ hoveredStructure: id }),
 
-  setViewMode: (mode) => set({ viewMode: mode }),
+  setViewMode: (mode) => set({ viewMode: mode, focusTarget: null }),
 
   toggleSystemVisibility: (system) =>
     set((state) => ({
@@ -186,6 +238,9 @@ export const useAnatomyStore = create<AnatomyStoreState>((set) => ({
 
   setOpacity: (opacity) =>
     set({ opacity: Math.max(0.1, Math.min(1, opacity)) }),
+
+  setBackgroundOpacity: (backgroundOpacity) =>
+    set({ backgroundOpacity: Math.max(0.03, Math.min(0.6, backgroundOpacity)) }),
 
   isolateParts: (partIds) => set({ isolatedPartIds: partIds }),
 
@@ -207,6 +262,10 @@ export const useAnatomyStore = create<AnatomyStoreState>((set) => ({
 
   setAudienceMode: (mode) => set({ audienceMode: mode }),
 
+  setFocusTarget: (target) => set({ focusTarget: target }),
+
+  requestFocusPart: (partId) => set({ pendingFocusPartId: partId }),
+
   recordActivity: (entry) =>
     set((state) => ({
       recentActivity: [
@@ -218,7 +277,8 @@ export const useAnatomyStore = create<AnatomyStoreState>((set) => ({
   resetView: () =>
     set((state) => ({
       ...DEFAULT_DATA,
-      systemVisibility: visibilityForMode('external'),
+      sexConfig: state.sexConfig,
+      systemVisibility: visibilityForMode('all'),
       audienceMode: state.audienceMode,
       recentActivity: state.recentActivity,
       cameraResetNonce: state.cameraResetNonce + 1,

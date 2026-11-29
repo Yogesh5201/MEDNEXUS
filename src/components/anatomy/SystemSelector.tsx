@@ -13,6 +13,7 @@ import {
 import { ANATOMY_SYSTEMS } from '@/data/anatomy-systems';
 import {
   buildSelectedPartInfo,
+  isPartActiveForSex,
   loadAnatomyCatalog,
 } from './anatomy-loader';
 import { useAnatomyStore } from '@/store/anatomy-store';
@@ -23,6 +24,7 @@ export default function SystemSelector({
 }: {
   onStructurePicked?: () => void;
 }) {
+  const sexConfig = useAnatomyStore((s) => s.sexConfig);
   const activeSystem = useAnatomyStore((s) => s.activeSystem);
   const selectedPart = useAnatomyStore((s) => s.selectedPart);
   const systemVisibility = useAnatomyStore((s) => s.systemVisibility);
@@ -30,6 +32,7 @@ export default function SystemSelector({
   const hiddenPartIds = useAnatomyStore((s) => s.hiddenPartIds);
   const setActiveSystem = useAnatomyStore((s) => s.setActiveSystem);
   const selectPart = useAnatomyStore((s) => s.selectPart);
+  const requestFocusPart = useAnatomyStore((s) => s.requestFocusPart);
   const toggleSystemVisibility = useAnatomyStore((s) => s.toggleSystemVisibility);
   const setVisualizationMode = useAnatomyStore((s) => s.setVisualizationMode);
   const restoreAllParts = useAnatomyStore((s) => s.restoreAllParts);
@@ -50,19 +53,23 @@ export default function SystemSelector({
     };
   }, []);
 
+  const sexFilteredParts = useMemo(() => {
+    if (!catalog) return [];
+    return catalog.parts.filter((p) => isPartActiveForSex(p, sexConfig));
+  }, [catalog, sexConfig]);
+
   const partCountBySystem = useMemo(() => {
     const counts: Record<string, number> = {};
-    if (!catalog) return counts;
-    for (const p of catalog.parts) {
+    for (const p of sexFilteredParts) {
       counts[p.system] = (counts[p.system] ?? 0) + 1;
     }
     return counts;
-  }, [catalog]);
+  }, [sexFilteredParts]);
 
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q || !catalog) return [];
-    return catalog.parts
+    if (!q) return [];
+    return sexFilteredParts
       .filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
@@ -71,26 +78,29 @@ export default function SystemSelector({
           p.englishRaw.toLowerCase().includes(q),
       )
       .slice(0, 40);
-  }, [query, catalog]);
+  }, [query, sexFilteredParts]);
 
   const groupsForActiveSystem = useMemo(() => {
-    if (!catalog || !activeSystem) return [];
+    if (!activeSystem) return [];
     const groups = new Map<string, CatalogPart[]>();
-    for (const part of catalog.parts) {
+    for (const part of sexFilteredParts) {
       if (part.system !== activeSystem) continue;
       const list = groups.get(part.group) ?? [];
       list.push(part);
       groups.set(part.group, list);
     }
     return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [catalog, activeSystem]);
+  }, [sexFilteredParts, activeSystem]);
 
   const pickPart = (part: CatalogPart) => {
     if (!catalog) return;
-    if (!systemVisibility[part.system]) {
+    if (part.system !== activeSystem) {
+      setActiveSystem(part.system);
+    } else if (!systemVisibility[part.system]) {
       toggleSystemVisibility(part.system);
     }
-    selectPart(buildSelectedPartInfo(part, catalog));
+    selectPart(buildSelectedPartInfo(part, catalog, sexConfig));
+    requestFocusPart(part.id);
     onStructurePicked?.();
   };
 
@@ -132,14 +142,14 @@ export default function SystemSelector({
         </button>
       )}
 
-      {/* Search across 934 BodyParts3D structures */}
+      {/* Search across active sex anatomical structures */}
       <div className="relative">
         <Search className="w-3.5 h-3.5 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2" />
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search 934 anatomical parts..."
+          placeholder={`Search ${sexFilteredParts.length > 0 ? sexFilteredParts.length : 'anatomical'} parts (${sexConfig})...`}
           className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#0a0e1a] border border-[#1e293b] text-xs text-white placeholder-[#64748b] focus:outline-none focus:border-[#00d4aa]"
         />
       </div>

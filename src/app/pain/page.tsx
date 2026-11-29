@@ -15,9 +15,9 @@ export default function PainPage() {
   }, [hydrate]);
 
   return (
-    <div className="flex flex-col lg:flex-row h-[calc(100vh-4rem)] overflow-hidden">
+    <div className="flex flex-col lg:flex-row h-[calc(100vh-4rem)] overflow-hidden relative">
       {/* Left/Center — 3D Interactive Pain Body */}
-      <div className="flex-1 relative min-h-[340px]">
+      <div className="flex-1 relative h-full min-h-[340px] min-w-0 bg-[#0a0e1a]">
         <PainBodyScene />
         <Link
           href="/anatomy"

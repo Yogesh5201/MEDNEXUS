@@ -1,10 +1,13 @@
 /**
  * Comprehensive TypeScript types for the MEDNEXUS Anatomy Studio.
  *
- * Covers body-system metadata, hierarchical anatomical structures,
- * 3D view state, asset licensing metadata, pain-location tracking,
- * and UI navigation.
+ * Covers dual-sex (Male / Female) model configurations, body-system metadata,
+ * hierarchical anatomical structures, 3D view state, asset licensing metadata,
+ * pain-location tracking, and UI navigation.
  */
+
+/** Sex-specific anatomical configuration supported across the studio. */
+export type AnatomySexConfig = 'male' | 'female';
 
 /** Union of every human body system the studio visualizes. */
 export type AnatomySystem =
@@ -43,9 +46,9 @@ export interface AnatomySystemInfo {
   structureCount: number;
 }
 
-/** Reference to a 3D mesh or glTF node for future Z-Anatomy / BodyParts3D integration. */
+/** Reference to a 3D mesh or glTF node for Z-Anatomy / BodyParts3D / HuBMAP integration. */
 export interface GeometryReference {
-  source: 'procedural-prototype' | 'z-anatomy' | 'bodyparts3d' | 'custom-glb';
+  source: 'procedural-prototype' | 'z-anatomy' | 'bodyparts3d' | 'hubmap' | 'custom-glb';
   glbUrl?: string;
   nodeName?: string;
   terminologiaAnatomicaId?: string;
@@ -74,19 +77,22 @@ export interface AnatomicalStructure {
   meshScale?: [number, number, number];
 }
 
-/** Preset visualization modes in Anatomy Studio. */
+/** Visualization modes in Anatomy Studio (Unified Full Body & Focused Systems). */
 export type AnatomyVisualizationMode =
+  | 'all'
   | 'external'
   | 'skeleton'
   | 'muscular'
-  | 'organs'
   | 'nervous'
   | 'cardiovascular'
   | 'respiratory'
   | 'digestive'
-  | 'all';
+  | 'urinary'
+  | 'endocrine'
+  | 'lymphatic'
+  | 'reproductive';
 
-/** Individual selectable anatomical part from BodyParts3D catalog. */
+/** Individual selectable anatomical part from BodyParts3D + HuBMAP catalog. */
 export interface CatalogPart {
   id: string;
   conceptIndex: number;
@@ -96,11 +102,13 @@ export interface CatalogPart {
   system: AnatomySystem;
   side: 'Left' | 'Right' | '';
   color: string;
+  sex?: 'male' | 'female' | 'shared';
+  modelFile?: string;
 }
 
 /** Anatomical concept grouping one or more bilateral/sub-part meshes. */
 export interface CatalogConcept {
-  index: number;
+  index?: number;
   name: string;
   group: string;
   description: string;
@@ -126,7 +134,7 @@ export interface AnatomyCatalog {
   parts: CatalogPart[];
 }
 
-/** Enriched info for any selected 3D mesh part in the BodyParts3D atlas. */
+/** Enriched info for any selected 3D mesh part in the atlas. */
 export interface SelectedPartInfo {
   id: string;
   conceptIndex: number;
@@ -135,6 +143,7 @@ export interface SelectedPartInfo {
   system: AnatomySystem;
   side: 'Left' | 'Right' | '';
   color: string;
+  sex?: 'male' | 'female' | 'shared';
   description: string;
   facts: [string, string][];
   relatedPartIds: string[];
@@ -142,6 +151,13 @@ export interface SelectedPartInfo {
 
 /** Preset camera angles available in the 3D viewport. */
 export type ViewMode = 'front' | 'back' | 'left' | 'right' | 'top';
+
+/** Smooth camera focus target around a searched or clicked anatomical mesh. */
+export interface FocusTarget {
+  position: [number, number, number];
+  radius: number;
+  nonce: number;
+}
 
 /** Locally recorded user activity entry for the dashboard. */
 export interface ActivityEntry {
@@ -154,6 +170,7 @@ export interface ActivityEntry {
 
 /** Data fields stored in the Anatomy Studio Zustand store. */
 export interface AnatomyStoreData {
+  sexConfig: AnatomySexConfig;
   visualizationMode: AnatomyVisualizationMode;
   activeSystem: AnatomySystem | null;
   selectedStructure: AnatomicalStructure | null;
@@ -163,16 +180,20 @@ export interface AnatomyStoreData {
   systemVisibility: Record<AnatomySystem, boolean>;
   showLabels: boolean;
   opacity: number;
+  backgroundOpacity: number;
   isolatedPartIds: string[] | null;
   hiddenPartIds: string[];
   loadingSystems: AnatomySystem[];
   audienceMode: AudienceMode;
   cameraResetNonce: number;
+  focusTarget: FocusTarget | null;
+  pendingFocusPartId: string | null;
   recentActivity: ActivityEntry[];
 }
 
 /** Full Zustand store interface combining state data and actions. */
 export interface AnatomyStoreState extends AnatomyStoreData {
+  setSexConfig: (sex: AnatomySexConfig) => void;
   setVisualizationMode: (mode: AnatomyVisualizationMode) => void;
   setActiveSystem: (system: AnatomySystem | null) => void;
   selectStructure: (structure: AnatomicalStructure | null) => void;
@@ -182,11 +203,14 @@ export interface AnatomyStoreState extends AnatomyStoreData {
   toggleSystemVisibility: (system: AnatomySystem) => void;
   setShowLabels: (show: boolean) => void;
   setOpacity: (opacity: number) => void;
+  setBackgroundOpacity: (opacity: number) => void;
   isolateParts: (partIds: string[] | null) => void;
   hidePart: (partId: string) => void;
   restoreAllParts: () => void;
   setLoadingSystems: (systems: AnatomySystem[]) => void;
   setAudienceMode: (mode: AudienceMode) => void;
+  setFocusTarget: (target: FocusTarget | null) => void;
+  requestFocusPart: (partId: string | null) => void;
   recordActivity: (entry: Omit<ActivityEntry, 'id' | 'timestamp'>) => void;
   resetView: () => void;
 }

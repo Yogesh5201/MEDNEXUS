@@ -7,6 +7,7 @@ import { Layers, X, Zap } from 'lucide-react';
 import { useAnatomyStore } from '@/store/anatomy-store';
 import {
   buildSelectedPartInfo,
+  isPartActiveForSex,
   loadAnatomyCatalog,
 } from '@/components/anatomy/anatomy-loader';
 import SystemSelector from '@/components/anatomy/SystemSelector';
@@ -17,7 +18,11 @@ import ModeSwitcher from '@/components/anatomy/ModeSwitcher';
 
 function PartQuerySync() {
   const searchParams = useSearchParams();
+  const sexConfig = useAnatomyStore((s) => s.sexConfig);
+  const setSexConfig = useAnatomyStore((s) => s.setSexConfig);
+  const setActiveSystem = useAnatomyStore((s) => s.setActiveSystem);
   const selectPart = useAnatomyStore((s) => s.selectPart);
+  const requestFocusPart = useAnatomyStore((s) => s.requestFocusPart);
   const toggleSystemVisibility = useAnatomyStore((s) => s.toggleSystemVisibility);
   const systemVisibility = useAnatomyStore((s) => s.systemVisibility);
 
@@ -28,13 +33,31 @@ function PartQuerySync() {
       .then((cat) => {
         const part = cat.parts.find((p) => p.id === partId);
         if (!part) return;
+        const targetSex =
+          part.sex === 'female' || part.sex === 'male' ? part.sex : sexConfig;
+        if (targetSex !== sexConfig) {
+          setSexConfig(targetSex);
+        }
+        setActiveSystem(part.system);
         if (!systemVisibility[part.system]) {
           toggleSystemVisibility(part.system);
         }
-        selectPart(buildSelectedPartInfo(part, cat));
+        if (isPartActiveForSex(part, targetSex)) {
+          selectPart(buildSelectedPartInfo(part, cat, targetSex));
+          requestFocusPart(part.id);
+        }
       })
       .catch(() => null);
-  }, [searchParams, selectPart, systemVisibility, toggleSystemVisibility]);
+  }, [
+    searchParams,
+    sexConfig,
+    setSexConfig,
+    setActiveSystem,
+    selectPart,
+    requestFocusPart,
+    systemVisibility,
+    toggleSystemVisibility,
+  ]);
 
   return null;
 }
@@ -96,7 +119,7 @@ export default function AnatomyPage() {
               </button>
 
               <span className="text-[10px] text-[#94a3b8] uppercase tracking-wider font-medium">
-                BodyParts3D (CC BY-SA 4.0) • Educational Only
+                BodyParts3D (CC BY-SA 4.0) • NIH HuBMAP (CC BY 4.0) • Educational Only
               </span>
             </div>
 
