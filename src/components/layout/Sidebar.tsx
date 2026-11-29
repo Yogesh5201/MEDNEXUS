@@ -12,6 +12,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Dna,
+  ScanLine,
+  FlaskConical,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -24,6 +26,8 @@ const NAV_ITEMS: {
 }[] = [
   { id: 'home', label: 'Home', icon: LayoutDashboard, href: '/' },
   { id: 'anatomy', label: 'Explore Body', icon: Activity, href: '/anatomy' },
+  { id: 'imaging', label: 'Imaging', icon: ScanLine, href: '/imaging' },
+  { id: 'research', label: 'Research', icon: FlaskConical, href: '/research' },
   { id: 'ai', label: 'Medical AI', icon: Bot, href: '/ai' },
   { id: 'health', label: 'My Health', icon: Heart, href: '/health' },
   { id: 'more', label: 'More', icon: MoreHorizontal, href: '/more' },

@@ -15,6 +15,8 @@ const PAGE_TITLES: Record<string, string> = {
   '/': 'Dashboard',
   '/anatomy': 'Anatomy Studio',
   '/pain': 'Pain Intelligence',
+  '/imaging': 'Medical Imaging Studio',
+  '/research': 'Biomedical Research',
   '/ai': 'Medical AI',
   '/health': 'My Health',
   '/more': 'More & Licensing',

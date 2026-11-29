@@ -15,9 +15,24 @@ export const OPEN_SOURCE_ANATOMY_ASSETS: OpenSourceAssetRecord[] = [
       'BodyParts3D, (c) The Database Center for Life Science (DBCLS), adapted via Alexis Parron (niuxito/human-body) under CC BY-SA 4.0.',
     assetFormat: 'Meshopt-compressed binary glTF (.glb), 11 per-system files (934 meshes)',
     completenessNotes:
-      'Integrated in Anatomy Studio and Pain Intelligence. Single adult male reference model covering 557 concepts across 11 systems. Known upstream omissions: spinal cord, peripheral nerves, thyroid gland, tongue, larynx (except thyroid cartilage), lymphatic vessels, and most limb vessels.',
+      'Integrated in Anatomy Studio and Pain Intelligence alongside NIH HuBMAP HRA datasets for 573 concepts and 1,065 selectable meshes across 11 systems. Known omitted structures (bulbourethral glands, vulva, mammary glands, thyroid/parathyroid, tonsils, lymphatic vessels, peripheral nerves) are documented honestly rather than fabricated.',
     integrationStatus: 'integrated',
     url: 'https://github.com/niuxito/human-body',
+  },
+  {
+    id: 'hubmap-hra',
+    name: 'NIH HuBMAP Human Reference Atlas (3D Reference Organs)',
+    category: '3d-anatomy',
+    license: 'CC BY 4.0',
+    commercialUseAllowed: true,
+    shareAlikeRequired: false,
+    attributionRequired:
+      'NIH HuBMAP Human Reference Atlas (HRA) 3D Reference Organs (VH_Female v1.2, VH_Male v1.2, NIH_Lymph_Node v1.2).',
+    assetFormat: 'Binary glTF (.glb)',
+    completenessNotes:
+      'Integrated for dual-sex anatomy: female pelvic skeleton (14 bones), lossless female reproductive system (42 meshes), female urinary bladder, male and female C1–S5 spinal cord segments, and representative bilateral lymph node stations.',
+    integrationStatus: 'integrated',
+    url: 'https://github.com/hubmapconsortium/hra-3d-reference-organs',
   },
   {
     id: 'z-anatomy',

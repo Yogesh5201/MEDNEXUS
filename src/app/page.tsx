@@ -10,6 +10,8 @@ import {
   ArrowRight,
   Clock,
   Brain,
+  ScanLine,
+  FlaskConical,
 } from 'lucide-react';
 import { useAnatomyStore } from '@/store/anatomy-store';
 
@@ -17,9 +19,27 @@ const FEATURES = [
   {
     title: 'Explore Human Body',
     description:
-      'Interactive 3D anatomy across all 11 body systems with camera presets, layer isolation, and dual public/clinical explanations.',
+      'Dual-sex (Male & Female) 3D anatomy across all 11 systems with unified background context, camera presets, and search-to-focus.',
     icon: Activity,
     href: '/anatomy',
+    badge: 'Active',
+    badgeColor: 'bg-[#00d4aa]/20 text-[#00d4aa] border-[#00d4aa]/30',
+  },
+  {
+    title: 'Medical Imaging Studio',
+    description:
+      'Interactive 3D cross-sectional slice planes and local on-device DICOM (.dcm) header, window/level, and millimeter ruler inspection.',
+    icon: ScanLine,
+    href: '/imaging',
+    badge: 'Active',
+    badgeColor: 'bg-[#00d4aa]/20 text-[#00d4aa] border-[#00d4aa]/30',
+  },
+  {
+    title: 'Biomedical Research',
+    description:
+      'Zero-cost search across NCBI PubMed, ClinicalTrials.gov, and UniProtKB proteins linked directly to 3D structures and AI briefs.',
+    icon: FlaskConical,
+    href: '/research',
     badge: 'Active',
     badgeColor: 'bg-[#00d4aa]/20 text-[#00d4aa] border-[#00d4aa]/30',
   },
@@ -35,7 +55,7 @@ const FEATURES = [
   {
     title: 'Locate Pain',
     description:
-      'Interactive body region pain mapping with severity, duration, triggers, and symptom history tracking.',
+      'Interactive Male/Female 3D body pain mapping with severity, duration, triggers, radiation path, and local history.',
     icon: Zap,
     href: '/pain',
     badge: 'Active',

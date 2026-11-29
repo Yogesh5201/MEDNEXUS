@@ -5,6 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .evidence import retrieve_evidence
 from .health_routes import router as health_router
+from .imaging_routes import router as imaging_router
+from .research_routes import router as research_router
 from .providers import (
     GroundedLocalAdapter,
     OllamaAdapter,
@@ -26,6 +28,8 @@ app = FastAPI(
 )
 
 app.include_router(health_router)
+app.include_router(imaging_router)
+app.include_router(research_router)
 
 app.add_middleware(
     CORSMiddleware,

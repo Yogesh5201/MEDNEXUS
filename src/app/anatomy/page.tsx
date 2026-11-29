@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Layers, X, Zap } from 'lucide-react';
@@ -18,46 +18,34 @@ import ModeSwitcher from '@/components/anatomy/ModeSwitcher';
 
 function PartQuerySync() {
   const searchParams = useSearchParams();
-  const sexConfig = useAnatomyStore((s) => s.sexConfig);
-  const setSexConfig = useAnatomyStore((s) => s.setSexConfig);
-  const setActiveSystem = useAnatomyStore((s) => s.setActiveSystem);
-  const selectPart = useAnatomyStore((s) => s.selectPart);
-  const requestFocusPart = useAnatomyStore((s) => s.requestFocusPart);
-  const toggleSystemVisibility = useAnatomyStore((s) => s.toggleSystemVisibility);
-  const systemVisibility = useAnatomyStore((s) => s.systemVisibility);
+  const lastHandledPartRef = useRef<string | null>(null);
 
   useEffect(() => {
     const partId = searchParams.get('part');
-    if (!partId) return;
+    if (!partId || lastHandledPartRef.current === partId) return;
+    lastHandledPartRef.current = partId;
+
     loadAnatomyCatalog()
       .then((cat) => {
         const part = cat.parts.find((p) => p.id === partId);
         if (!part) return;
+        const store = useAnatomyStore.getState();
         const targetSex =
-          part.sex === 'female' || part.sex === 'male' ? part.sex : sexConfig;
-        if (targetSex !== sexConfig) {
-          setSexConfig(targetSex);
+          part.sex === 'female' || part.sex === 'male' ? part.sex : store.sexConfig;
+        if (targetSex !== store.sexConfig) {
+          store.setSexConfig(targetSex);
         }
-        setActiveSystem(part.system);
-        if (!systemVisibility[part.system]) {
-          toggleSystemVisibility(part.system);
+        store.setActiveSystem(part.system);
+        if (!useAnatomyStore.getState().systemVisibility[part.system]) {
+          useAnatomyStore.getState().toggleSystemVisibility(part.system);
         }
         if (isPartActiveForSex(part, targetSex)) {
-          selectPart(buildSelectedPartInfo(part, cat, targetSex));
-          requestFocusPart(part.id);
+          useAnatomyStore.getState().selectPart(buildSelectedPartInfo(part, cat, targetSex));
+          useAnatomyStore.getState().requestFocusPart(part.id);
         }
       })
       .catch(() => null);
-  }, [
-    searchParams,
-    sexConfig,
-    setSexConfig,
-    setActiveSystem,
-    selectPart,
-    requestFocusPart,
-    systemVisibility,
-    toggleSystemVisibility,
-  ]);
+  }, [searchParams]);
 
   return null;
 }

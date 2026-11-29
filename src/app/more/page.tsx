@@ -22,10 +22,11 @@ export default function MorePage() {
         </div>
         <p className="text-xs text-[#94a3b8] leading-relaxed">
           MEDNEXUS is an educational and research platform. It does not provide medical diagnoses,
-          treatment recommendations, or clinical advice. Anatomy Studio renders 934 meshes across
-          11 systems derived from BodyParts3D (DBCLS) under CC BY-SA 4.0 (single adult male
-          reference model; omits spinal cord, peripheral nerves, thyroid gland, tongue, larynx
-          except thyroid cartilage, lymphatic vessels, and most limb vessels).
+          treatment recommendations, or clinical advice. Anatomy Studio renders 1,065 selectable meshes
+          across 11 systems in dual Male (967 parts) and Female (1,011 parts) configurations derived from
+          BodyParts3D (CC BY-SA 4.0) and NIH HuBMAP Human Reference Atlas (CC BY 4.0), omitting bulbourethral
+          glands, vulva, mammary glands, thyroid/parathyroid glands, tonsils, lymphatic vessels, and peripheral
+          nerves rather than fabricating anatomy.
         </p>
       </section>
 
