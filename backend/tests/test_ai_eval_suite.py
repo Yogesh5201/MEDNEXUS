@@ -211,17 +211,41 @@ class TestMedicalAIEvalSuite(unittest.TestCase):
         self.assertIn("2026-11-18", doc_data["dates_found"])
         self.assertTrue(any("Metformin" in m for m in doc_data["medications_mentioned"]))
 
-        # Image upload without Tesseract OCR installed must honestly report unavailable OCR
-        fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
-        img_resp = self.client.post(
+        # Live local OCR extracts real clinical prescription photo when OCR is installed
+        from PIL import Image, ImageDraw
+        import io as _io
+
+        img = Image.new("RGB", (640, 140), "white")
+        draw = ImageDraw.Draw(img)
+        draw.text((20, 20), "Prescription 2026-11-28\nStart Metformin 500 mg daily", fill="black")
+        buf = _io.BytesIO()
+        img.save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        live_ocr = self.client.post(
             "/api/ai/analyze-document",
             data={"audience_mode": "public"},
-            files={"file": ("scan.png", fake_png, "image/png")},
+            files={"file": ("rx_photo.png", png_bytes, "image/png")},
         )
-        self.assertEqual(img_resp.status_code, 200)
-        img_data = img_resp.json()
-        self.assertFalse(img_data["extraction"]["ocr_available"])
-        self.assertEqual(img_data["extraction"]["extraction_method"], "image-ocr-unavailable")
+        self.assertEqual(live_ocr.status_code, 200)
+        live_data = live_ocr.json()
+        self.assertTrue(live_data["extraction"]["ocr_available"])
+        self.assertTrue(any("Metformin" in m for m in live_data["medications_mentioned"]))
+
+        # When local OCR is disabled / absent on a host, system MUST honestly report unavailable OCR
+        os.environ["MEDNEXUS_DISABLE_OCR"] = "1"
+        try:
+            img_resp = self.client.post(
+                "/api/ai/analyze-document",
+                data={"audience_mode": "public"},
+                files={"file": ("scan.png", png_bytes, "image/png")},
+            )
+            self.assertEqual(img_resp.status_code, 200)
+            img_data = img_resp.json()
+            self.assertFalse(img_data["extraction"]["ocr_available"])
+            self.assertEqual(img_data["extraction"]["extraction_method"], "image-ocr-unavailable")
+        finally:
+            os.environ.pop("MEDNEXUS_DISABLE_OCR", None)
 
     def test_11_imaging_report_explainer_links_3d_structures_and_states_limitations(self) -> None:
         resp = self.client.post(

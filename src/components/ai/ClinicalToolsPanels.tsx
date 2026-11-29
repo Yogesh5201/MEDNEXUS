@@ -63,7 +63,14 @@ export function LabIntelligencePanel({ authToken }: { authToken: string | null }
     parsed_count: number;
     abnormal_count: number;
     items: LabItem[];
-    extraction?: { extraction_method?: string; notice?: string; ocr_available?: boolean };
+    non_medical_source?: boolean;
+    extraction?: {
+      extraction_method?: string;
+      notice?: string;
+      ocr_available?: boolean;
+      ocr_engine?: string | null;
+      ocr_confidence?: number;
+    };
     disclaimer: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -181,11 +188,21 @@ export function LabIntelligencePanel({ authToken }: { authToken: string | null }
             </div>
           )}
 
+          {result.non_medical_source && (
+            <div className="p-3 rounded-lg bg-[#ef4444]/15 border border-[#ef4444]/40 text-xs text-[#fca5a5]">
+              Non-medical or irrelevant document detected — refused to fabricate lab analytes or ranges.
+            </div>
+          )}
+
           <div className="p-4 rounded-xl bg-[#131b2e] border border-[#1e293b] flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="text-[#cbd5e1]">
               <strong className="text-white">{result.parsed_count} analytes extracted</strong>
               {result.laboratory ? ` • ${result.laboratory}` : ''}
               {result.collection_date ? ` • Date: ${result.collection_date}` : ''}
+              {result.extraction?.extraction_method ? ` • Source: ${result.extraction.extraction_method}` : ''}
+              {typeof result.extraction?.ocr_confidence === 'number'
+                ? ` (${Math.round(result.extraction.ocr_confidence * 100)}% OCR conf)`
+                : ''}
             </div>
             <span className="px-2.5 py-0.5 rounded-full bg-[#0a0e1a] border border-[#2d3a52] text-[11px] text-[#00d4aa]">
               {result.abnormal_count} flagged vs supplied range
@@ -338,10 +355,10 @@ export function DocumentAndImagingPanel({ audienceMode }: { audienceMode: Audien
               </h2>
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a2342] border border-[#2d3a52] text-xs text-white cursor-pointer">
                 <Upload className="w-3.5 h-3.5 text-[#00d4aa]" />
-                <span>Upload PDF / Text Note</span>
+                <span>Upload PDF / Photo / Text</span>
                 <input
                   type="file"
-                  accept=".pdf,.txt"
+                  accept=".pdf,.txt,.png,.jpg,.jpeg,.webp"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];

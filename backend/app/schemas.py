@@ -34,6 +34,9 @@ class MedicalChatRequest(BaseModel):
     context: PatientContext = Field(default_factory=PatientContext)
     history: list[ChatTurn] = Field(default_factory=list)
     preferred_model: str | None = None
+    preferred_provider: str | None = None
+    use_llm: bool = True
+    timeout_seconds: float | None = Field(default=None, ge=1.0, le=60.0)
     patient_id: str | None = None
 
 
@@ -116,6 +119,11 @@ class MedicalChatResponse(BaseModel):
     clinical_reasoning: ClinicalReasoningPayload | None = None
     provider_used: str
     model_used: str
+    inference_status: str = "rules_only"
+    fallback_reason: str | None = None
+    model_generated_explanation: str | None = None
+    deterministic_rules_summary: dict[str, Any] = Field(default_factory=dict)
+    guardrail_audit: dict[str, Any] = Field(default_factory=dict)
 
 
 class DocumentSummaryRequest(BaseModel):
@@ -161,5 +169,8 @@ class HealthStatusResponse(BaseModel):
     ollama_url: str
     available_models: list[str] = Field(default_factory=list)
     active_adapter: str
+    default_timeout_seconds: float = 18.0
     pdf_extraction_available: bool = True
     ocr_available: bool = False
+    ocr_engine: str | None = None
+    provider_registry: list[dict[str, Any]] = Field(default_factory=list)

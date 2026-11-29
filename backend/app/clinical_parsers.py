@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import io
+import os
 import re
 import shutil
 from typing import Any
@@ -13,14 +15,128 @@ import fitz  # PyMuPDF (installed locally)
 from .anatomy_rag import find_anatomy_structures
 
 
+@lru_cache(maxsize=1)
+def _get_rapidocr_instance():
+    from rapidocr_onnxruntime import RapidOCR  # type: ignore
+
+    return RapidOCR()
+
+
+def detect_local_ocr_engine() -> str | None:
+    """Returns installed local OCR engine name ('rapidocr-onnxruntime' or 'tesseract'), else None."""
+    if os.getenv("MEDNEXUS_DISABLE_OCR", "").strip().lower() in ("1", "true", "yes"):
+        return None
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+
+        return "rapidocr-onnxruntime"
+    except Exception:
+        pass
+    if shutil.which("tesseract"):
+        return "tesseract"
+    return None
+
+
+def _run_local_ocr_on_image_bytes(raw: bytes) -> tuple[str, dict[str, Any]]:
+    """Runs local offline OCR on PNG/JPG/rendered PDF page bytes without inventing words."""
+    engine = detect_local_ocr_engine()
+    if not engine:
+        return "", {
+            "extraction_method": "image-ocr-unavailable",
+            "ocr_available": False,
+            "ocr_engine": None,
+            "notice": (
+                "No local OCR engine (RapidOCR / Tesseract) is installed or enabled on this host. "
+                "Install RapidOCR or Tesseract OCR, or upload a text-based PDF / paste text."
+            ),
+        }
+
+    if engine == "rapidocr-onnxruntime":
+        try:
+            ocr = _get_rapidocr_instance()
+            results, _ = ocr(raw)
+            if not results:
+                return "", {
+                    "extraction_method": "rapidocr-empty",
+                    "ocr_available": True,
+                    "ocr_engine": "rapidocr-onnxruntime",
+                    "ocr_confidence": 0.0,
+                    "notice": "Local OCR completed cleanly, but no legible text was detected in the image.",
+                }
+            # Group detections by vertical Y midpoint so multi-column lab rows stay on one line!
+            rows_with_pos = []
+            confs: list[float] = []
+            for item in results:
+                box, text, conf = item[0], str(item[1]).strip(), float(item[2])
+                if not text:
+                    continue
+                y_mid = sum(pt[1] for pt in box) / 4.0
+                x_left = min(pt[0] for pt in box)
+                rows_with_pos.append((y_mid, x_left, text))
+                confs.append(conf)
+            rows_with_pos.sort(key=lambda r: (round(r[0] / 14.0), r[1]))
+            grouped_lines: list[str] = []
+            current_y: float | None = None
+            current_parts: list[tuple[float, str]] = []
+            for y_mid, x_left, txt in rows_with_pos:
+                if current_y is None or abs(y_mid - current_y) <= 14.0:
+                    current_y = y_mid if current_y is None else current_y
+                    current_parts.append((x_left, txt))
+                else:
+                    current_parts.sort(key=lambda p: p[0])
+                    grouped_lines.append("  ".join(p[1] for p in current_parts))
+                    current_y = y_mid
+                    current_parts = [(x_left, txt)]
+            if current_parts:
+                current_parts.sort(key=lambda p: p[0])
+                grouped_lines.append("  ".join(p[1] for p in current_parts))
+
+            extracted = "\n".join(grouped_lines).strip()
+            avg_conf = round(sum(confs) / len(confs), 3) if confs else 0.0
+            return extracted, {
+                "extraction_method": "rapidocr-image-ocr",
+                "ocr_available": True,
+                "ocr_engine": "rapidocr-onnxruntime",
+                "ocr_confidence": avg_conf,
+                "line_count": len(grouped_lines),
+            }
+        except Exception as exc:
+            return "", {
+                "extraction_method": "rapidocr-error",
+                "ocr_available": True,
+                "ocr_engine": "rapidocr-onnxruntime",
+                "notice": f"Local RapidOCR failed to read this image cleanly: {exc}",
+            }
+
+    # Tesseract fallback
+    try:
+        from PIL import Image
+        import pytesseract
+
+        img = Image.open(io.BytesIO(raw))
+        txt = pytesseract.image_to_string(img).strip()
+        return txt, {
+            "extraction_method": "tesseract-image-ocr",
+            "ocr_available": True,
+            "ocr_engine": "tesseract",
+        }
+    except Exception as exc:
+        return "", {
+            "extraction_method": "tesseract-error",
+            "ocr_available": True,
+            "ocr_engine": "tesseract",
+            "notice": f"Tesseract OCR error: {exc}",
+        }
+
+
 def extract_text_from_upload(filename: str, raw: bytes) -> tuple[str, dict[str, Any]]:
     """
-    Extracts text from .pdf, .txt, .csv, or .json using PyMuPDF.
-    If a raster image (.png/.jpg) or image-only scanned PDF is uploaded without Tesseract installed,
-    returns empty text cleanly with ocr_available=False (never fabricates OCR text).
+    Extracts text from .pdf (text-layer via PyMuPDF OR scanned pages via local OCR),
+    raster images (.png/.jpg/.webp/.bmp/.tif via RapidOCR/Tesseract), or plain text.
+    Never fabricates text when OCR is unavailable.
     """
     lower = filename.lower()
-    tesseract_path = shutil.which("tesseract")
+    ocr_engine = detect_local_ocr_engine()
 
     if lower.endswith(".pdf"):
         doc = fitz.open(stream=raw, filetype="pdf")
@@ -30,42 +146,55 @@ def extract_text_from_upload(filename: str, raw: bytes) -> tuple[str, dict[str, 
             return joined, {
                 "extraction_method": "pymupdf-pdf-text",
                 "page_count": len(doc),
-                "ocr_available": bool(tesseract_path),
+                "ocr_available": bool(ocr_engine),
+                "ocr_engine": ocr_engine,
             }
-        # Scanned PDF without text layer
-        if not tesseract_path:
+        # Scanned image-only PDF: render pages locally and run OCR if available
+        if not ocr_engine:
             return "", {
                 "extraction_method": "scanned-pdf-no-ocr",
                 "page_count": len(doc),
                 "ocr_available": False,
+                "ocr_engine": None,
                 "notice": (
-                    "This PDF appears to be a scanned image without an embedded text layer, "
-                    "and Tesseract OCR is not installed on the local host. Install Tesseract or paste the report text."
+                    "This PDF appears to be scanned without an embedded text layer, "
+                    "and no local OCR engine is available. Install OCR or paste the report text."
                 ),
             }
+        ocr_pages: list[str] = []
+        confs: list[float] = []
+        for page in doc[:8]:
+            pix = page.get_pixmap(dpi=200)
+            p_text, p_meta = _run_local_ocr_on_image_bytes(pix.tobytes("png"))
+            if p_text:
+                ocr_pages.append(p_text)
+            if isinstance(p_meta.get("ocr_confidence"), float):
+                confs.append(p_meta["ocr_confidence"])
+        combined_ocr = "\n".join(ocr_pages).strip()
+        return combined_ocr, {
+            "extraction_method": "scanned-pdf-ocr",
+            "page_count": len(doc),
+            "ocr_available": True,
+            "ocr_engine": ocr_engine,
+            "ocr_confidence": round(sum(confs) / len(confs), 3) if confs else 0.0,
+        }
 
     if lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")):
-        if not tesseract_path:
-            return "", {
-                "extraction_method": "image-ocr-unavailable",
-                "ocr_available": False,
-                "notice": (
-                    "Image upload received, but Tesseract OCR is not installed locally on this Windows host. "
-                    "To extract text from scanned photos, install Tesseract OCR or upload a text-based PDF / paste text."
-                ),
-            }
+        return _run_local_ocr_on_image_bytes(raw)
 
     # Text / CSV / JSON fallback
     try:
         text = raw.decode("utf-8", errors="ignore").strip()
         return text, {
             "extraction_method": "utf8-text",
-            "ocr_available": bool(tesseract_path),
+            "ocr_available": bool(ocr_engine),
+            "ocr_engine": ocr_engine,
         }
     except Exception:
         return "", {
             "extraction_method": "unsupported",
-            "ocr_available": bool(tesseract_path),
+            "ocr_available": bool(ocr_engine),
+            "ocr_engine": ocr_engine,
             "notice": "Could not decode uploaded document bytes.",
         }
 
@@ -184,6 +313,31 @@ def _match_lab_info(test_name: str) -> dict[str, str] | None:
     return None
 
 
+def _looks_non_medical(raw_text: str) -> bool:
+    """Detects obvious non-medical uploads (receipts, shopping bills, code) to avoid fake extraction."""
+    low = raw_text.lower()
+    retail_markers = sum(
+        1
+        for kw in ("subtotal", "grand total", "sales tax", "cashier", "receipt", "invoice", "change due", "qty", "gst", "upc")
+        if kw in low
+    )
+    med_markers = sum(
+        1
+        for kw in (
+            "patient", "diagnosis", "impression", "symptom", "fever", "tablet", "capsule", "mg", "mcg",
+            "follow-up", "followup", "lab", "hemoglobin", "hba1c", "wbc", "ferritin", "creatinine",
+            "tsh", "platelet", "sodium", "potassium", "glucose", "crp", "g/dl", "mg/dl", "miu/l", "ng/ml",
+            "radiograph", "ultrasound", "ct ", "mri", "clinical", "discharge", "prescription", "rx", "allergy",
+        )
+        if kw in low
+    )
+    if retail_markers >= 2 and med_markers == 0:
+        return True
+    if "$" in raw_text and med_markers == 0:
+        return True
+    return False
+
+
 def parse_lab_report(
     raw_text: str,
     historical_records: list[dict[str, Any]] | None = None,
@@ -191,8 +345,23 @@ def parse_lab_report(
     """
     Parses structured/unstructured lab lines preserving exact reported values, units,
     and reference intervals (never inventing missing ranges).
+    Refuses to fabricate lab rows from non-medical receipts/invoices.
     Compares against consented historical records when authorized.
     """
+    if _looks_non_medical(raw_text):
+        return {
+            "collection_date": None,
+            "laboratory": None,
+            "parsed_count": 0,
+            "abnormal_count": 0,
+            "non_medical_source": True,
+            "items": [],
+            "disclaimer": (
+                "Uploaded content does not resemble a clinical laboratory report (detected non-medical/receipt terms with zero lab markers). "
+                "No laboratory rows or ranges were fabricated."
+            ),
+        }
+
     date_match = re.search(
         r"\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]20\d{2})\b",
         raw_text,
@@ -313,7 +482,23 @@ def parse_medical_document(raw_text: str, audience_mode: str = "public") -> dict
     """
     Strictly distinguishes source-verbatim extracted clinical facts (paired with exact quotes)
     from educational AI/system interpretation and missing/unclear items.
+    Detects irrelevant/non-medical documents instead of fabricating clinical findings.
     """
+    if _looks_non_medical(raw_text):
+        return {
+            "non_medical_source": True,
+            "interpretation_summary": (
+                "This uploaded text appears non-medical (e.g., a retail receipt or invoice) and contains no recognized clinical terminology. "
+                "Please upload a discharge summary, clinical note, or prescription."
+            ),
+            "extracted_facts": [],
+            "medications_mentioned": [],
+            "dates_found": [],
+            "missing_or_unclear": ["No clinical findings, medications, or diagnostic terms identified in uploaded source."],
+            "questions_for_doctor": [],
+            "disclaimer": "Document did not pass clinical relevance screening; no medical interpretation was generated.",
+        }
+
     lines = [ln.strip() for ln in re.split(r"\n+|(?<=[.!?])\s+", raw_text) if len(ln.strip()) > 6]
     extracted_facts: list[dict[str, str]] = []
     dates_found = sorted(set(re.findall(r"\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]20\d{2})\b", raw_text)))

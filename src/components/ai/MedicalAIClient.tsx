@@ -36,6 +36,7 @@ interface EvidenceCitation {
   summary: string;
   relevance_score: number;
   evidence_type?: string;
+  url?: string | null;
 }
 
 interface SafetyAssessment {
@@ -101,6 +102,23 @@ interface MedicalChatResponse {
   clinical_reasoning?: ClinicalReasoningPayload | null;
   provider_used: string;
   model_used: string;
+  inference_status?: string;
+  fallback_reason?: string | null;
+  model_generated_explanation?: string | null;
+  deterministic_rules_summary?: {
+    triage_tier?: string;
+    triage_label?: string;
+    emergency_detected?: boolean;
+    triggered_rules?: string[];
+  };
+  guardrail_audit?: {
+    passed?: boolean;
+    interventions?: string[];
+    false_reassurance_blocked?: boolean;
+    autonomous_claim_blocked?: boolean;
+    unsupported_citation_blocked?: boolean;
+    emergency_locked?: boolean;
+  };
 }
 
 interface ChatMessage {
@@ -115,8 +133,10 @@ interface HealthStatus {
   ollama_available?: boolean;
   available_models?: string[];
   active_adapter?: string;
+  default_timeout_seconds?: number;
   pdf_extraction_available?: boolean;
   ocr_available?: boolean;
+  ocr_engine?: string | null;
 }
 
 const CAPABILITY_LAUNCHER = [
@@ -173,6 +193,16 @@ export default function MedicalAIClient() {
   const [allergies, setAllergies] = useState('');
   const [conditions, setConditions] = useState('');
   const [includePainLog, setIncludePainLog] = useState(true);
+  const [preferredProvider, setPreferredProvider] = useState<'auto' | 'ollama-local' | 'clinical-rules-engine'>('auto');
+  const [preferredModel, setPreferredModel] = useState('');
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
+
+  const refreshHealth = () => {
+    fetch('/api/ai/health')
+      .then((r) => r.json())
+      .then((data: HealthStatus) => setHealth(data))
+      .catch(() => setHealth({ backend_connected: false }));
+  };
 
   useEffect(() => {
     hydratePain();
@@ -180,10 +210,7 @@ export default function MedicalAIClient() {
       const tok = window.localStorage.getItem('mednexus_session_token_v1');
       if (tok) setAuthToken(tok);
     });
-    fetch('/api/ai/health')
-      .then((r) => r.json())
-      .then((data: HealthStatus) => setHealth(data))
-      .catch(() => setHealth({ backend_connected: false }));
+    refreshHealth();
   }, [hydratePain]);
 
   const splitCsv = (val: string) => val.split(',').map((s) => s.trim()).filter(Boolean);
@@ -197,6 +224,7 @@ export default function MedicalAIClient() {
     if (!trimmed || loading) return;
 
     setErrorMsg(null);
+    setLastFailedPrompt(null);
     msgSeqRef.current += 1;
     const userMsg: ChatMessage = { id: `u-${msgSeqRef.current}`, role: 'user', content: trimmed };
     const nextMessages = [...messages, userMsg];
@@ -214,6 +242,9 @@ export default function MedicalAIClient() {
         body: JSON.stringify({
           message: trimmed,
           audience_mode: audienceMode,
+          preferred_provider: preferredProvider === 'auto' ? undefined : preferredProvider,
+          preferred_model: preferredModel || undefined,
+          use_llm: preferredProvider !== 'clinical-rules-engine',
           context: {
             medications: splitCsv(medications),
             allergies: splitCsv(allergies),
@@ -225,6 +256,7 @@ export default function MedicalAIClient() {
       });
       const data = await resp.json();
       if (!resp.ok) {
+        setLastFailedPrompt(trimmed);
         setErrorMsg(data.error ?? 'Failed to receive response from Clinical Intelligence service.');
       } else {
         msgSeqRef.current += 1;
@@ -238,7 +270,7 @@ export default function MedicalAIClient() {
         setHealth((prev) => ({
           ...prev,
           backend_connected: true,
-          ollama_available: data.provider_used === 'ollama-local',
+          ollama_available: data.provider_used === 'ollama-local' || prev?.ollama_available,
           active_adapter: data.provider_used,
         }));
         recordActivity({
@@ -248,7 +280,8 @@ export default function MedicalAIClient() {
         });
       }
     } catch {
-      setErrorMsg('Unable to reach the local Clinical Intelligence backend on port 8000.');
+      setLastFailedPrompt(trimmed);
+      setErrorMsg('Unable to reach the local Clinical Intelligence backend on port 8000 (connection error or request timed out).');
     } finally {
       setLoading(false);
     }
@@ -302,10 +335,22 @@ export default function MedicalAIClient() {
               ? 'Checking Engine...'
               : health.backend_connected
                 ? health.ollama_available
-                  ? `Ollama Active (${health.available_models?.[0] ?? 'local'})`
-                  : 'Clinical Rules Engine Active (Ollama Not Installed)'
+                  ? `Hybrid Ollama (${health.available_models?.[0] ?? 'local'})`
+                  : 'Clinical Rules Engine Active (Ollama Not Running)'
                 : 'Backend Offline'}
           </span>
+
+          {health?.backend_connected && (
+            <span
+              className={`px-2 py-1 rounded-lg border font-medium ${
+                health.ocr_available
+                  ? 'bg-[#131b2e] border-[#2d3a52] text-[#cbd5e1]'
+                  : 'bg-[#f59e0b]/10 border-[#f59e0b]/30 text-[#fde68a]'
+              }`}
+            >
+              {health.ocr_available ? `OCR: ${health.ocr_engine ?? 'Local'}` : 'OCR Unavailable'}
+            </span>
+          )}
         </div>
       </div>
 
@@ -361,6 +406,50 @@ export default function MedicalAIClient() {
                 />
                 <span>Include Pain Map ({painEntries.length})</span>
               </label>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#131b2e] border border-[#1e293b] space-y-2 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white">Model &amp; Provider</span>
+                <button
+                  type="button"
+                  onClick={refreshHealth}
+                  className="text-[10px] text-[#00d4aa] hover:underline"
+                >
+                  Refresh
+                </button>
+              </div>
+              <select
+                value={preferredProvider}
+                onChange={(e) =>
+                  setPreferredProvider(e.target.value as 'auto' | 'ollama-local' | 'clinical-rules-engine')
+                }
+                aria-label="Clinical AI provider mode"
+                className="w-full px-2 py-1.5 rounded-lg bg-[#0a0e1a] border border-[#1e293b] text-xs text-white"
+              >
+                <option value="auto">Auto (Ollama Hybrid → Rules Fallback)</option>
+                <option value="clinical-rules-engine">Clinical Rules Engine Only</option>
+                {health?.ollama_available && <option value="ollama-local">Local Ollama Force</option>}
+              </select>
+              {health?.available_models && health.available_models.length > 0 ? (
+                <select
+                  value={preferredModel}
+                  onChange={(e) => setPreferredModel(e.target.value)}
+                  aria-label="Local Ollama model"
+                  className="w-full px-2 py-1.5 rounded-lg bg-[#0a0e1a] border border-[#1e293b] text-xs text-white"
+                >
+                  <option value="">Default ({health.available_models[0]})</option>
+                  {health.available_models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="text-[10px] text-[#94a3b8]">
+                  No local Ollama models detected (`127.0.0.1:11434`). Deterministic clinical rules &amp; grounded citations remain active.
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -481,11 +570,48 @@ export default function MedicalAIClient() {
                           </div>
                         )}
 
+                      {msg.role === 'assistant' && msg.meta && (
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="px-2 py-0.5 rounded-full bg-[#0a0e1a] border border-[#2d3a52] text-[#00d4aa] font-semibold">
+                            Authoritative Clinical Rules
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#0a0e1a] border border-[#1e293b] text-[#94a3b8]">
+                            {msg.meta.inference_status === 'hybrid_ollama'
+                              ? `Model: ${msg.meta.model_used}`
+                              : msg.meta.inference_status === 'rules_only_emergency_locked'
+                                ? 'Emergency Safety Locked'
+                                : msg.meta.inference_status === 'rules_fallback_ollama_timeout'
+                                  ? 'Rules Fallback (Model Timeout)'
+                                  : 'Deterministic Rules Engine'}
+                          </span>
+                        </div>
+                      )}
+
                       <div className="text-xs md:text-sm space-y-0.5">
                         {msg.role === 'assistant'
                           ? renderFormattedReply(msg.content)
                           : msg.content}
                       </div>
+
+                      {msg.meta?.model_generated_explanation && (
+                        <div className="mt-3 p-3 rounded-xl bg-[#0a0e1a]/80 border border-[#00d4aa]/30 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="font-semibold text-[#00d4aa] uppercase tracking-wider">
+                              Model-Generated Explanation ({msg.meta.model_used})
+                            </span>
+                            <span className="text-[#86efac]">Guardrail Verified</span>
+                          </div>
+                          <div className="text-xs text-[#cbd5e1] leading-relaxed whitespace-pre-line">
+                            {msg.meta.model_generated_explanation}
+                          </div>
+                        </div>
+                      )}
+
+                      {msg.meta && !msg.meta.model_generated_explanation && msg.meta.fallback_reason && (
+                        <div className="mt-2.5 px-2.5 py-1.5 rounded-lg bg-[#0a0e1a]/60 border border-[#1e293b] text-[10px] text-[#94a3b8]">
+                          Fallback status: {msg.meta.fallback_reason}
+                        </div>
+                      )}
 
                       {msg.meta && (
                         <div className="mt-3 pt-3 border-t border-[#1e293b] space-y-2.5 text-xs">
@@ -493,17 +619,28 @@ export default function MedicalAIClient() {
                             <div className="space-y-1">
                               <div className="flex items-center gap-1.5 font-semibold text-white text-[11px]">
                                 <BookOpen className="w-3.5 h-3.5 text-[#00d4aa]" />
-                                <span>Evidence &amp; Clinical References</span>
+                                <span>Retrieved Grounded References</span>
                               </div>
                               {msg.meta.citations.map((c) => (
                                 <div key={c.id} className="p-2 rounded-lg bg-[#0a0e1a]/70 border border-[#1e293b] text-[11px]">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="font-medium text-white">{c.title}</span>
+                                    {c.url ? (
+                                      <a
+                                        href={c.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="font-medium text-white hover:text-[#00d4aa] underline decoration-[#2d3a52]"
+                                      >
+                                        {c.title}
+                                      </a>
+                                    ) : (
+                                      <span className="font-medium text-white">{c.title}</span>
+                                    )}
                                     <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#1a2342] text-[#00d4aa]">
                                       {c.evidence_type ?? 'Established Knowledge'}
                                     </span>
                                   </div>
-                                  <div className="text-[10px] text-[#64748b]">{c.source}</div>
+                                  <div className="text-[10px] text-[#64748b]">{c.source} • [{c.id}]</div>
                                 </div>
                               ))}
                             </div>
@@ -532,9 +669,25 @@ export default function MedicalAIClient() {
                 ))
               )}
 
+              {loading && (
+                <div className="max-w-3xl p-3 rounded-xl bg-[#131b2e] border border-[#1e293b] text-xs text-[#94a3b8] flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#00d4aa] animate-pulse" />
+                  <span>Evaluating clinical safety rules, retrieved references, and local inference...</span>
+                </div>
+              )}
+
               {errorMsg && (
-                <div className="max-w-3xl p-3 rounded-lg bg-[#ef4444]/10 border border-[#ef4444]/30 text-xs text-[#fca5a5]">
-                  {errorMsg}
+                <div className="max-w-3xl p-3 rounded-lg bg-[#ef4444]/10 border border-[#ef4444]/30 text-xs text-[#fca5a5] flex items-center justify-between gap-3">
+                  <span>{errorMsg}</span>
+                  {lastFailedPrompt && (
+                    <button
+                      type="button"
+                      onClick={() => sendMessage(lastFailedPrompt)}
+                      className="px-2.5 py-1 rounded bg-[#ef4444]/20 border border-[#ef4444]/40 text-white font-semibold hover:bg-[#ef4444]/30 flex-shrink-0"
+                    >
+                      Retry
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -8,14 +8,17 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .anatomy_rag import find_anatomy_structures
 from .auth import get_current_user
+from .clinical_guardrails import verify_llm_output
 from .clinical_parsers import (
     analyze_medications,
+    detect_local_ocr_engine,
     explain_imaging_report,
     extract_text_from_upload,
     parse_lab_report,
     parse_medical_document,
 )
 from .clinical_reasoning import build_clinical_reasoning, build_doctor_copilot_draft
+from .eval_framework import run_clinical_evaluation
 from .clinical_triage import (
     evaluate_clinical_triage,
     extract_clinical_state,
@@ -29,6 +32,9 @@ from .imaging_routes import router as imaging_router
 from .providers import (
     GroundedLocalAdapter,
     OllamaAdapter,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+    describe_providers,
     select_active_adapter,
 )
 from .research_routes import router as research_router
@@ -113,15 +119,33 @@ def _try_resolve_optional_user(request: Request) -> UserPublic | None:
 @app.get("/api/health", response_model=HealthStatusResponse)
 async def health_check() -> HealthStatusResponse:
     ollama = OllamaAdapter()
-    adapter, models, ollama_available = await select_active_adapter()
+    providers_meta = await describe_providers()
+    ollama_meta = next((p for p in providers_meta if p["name"] == "ollama-local"), {})
+    ext_meta = next((p for p in providers_meta if p["name"] == "external-compatible"), {})
+
+    ollama_available = bool(ollama_meta.get("available"))
+    if ollama_available:
+        models = list(ollama_meta.get("models") or [])
+        active_name = "ollama-local"
+    elif ext_meta.get("available"):
+        models = list(ext_meta.get("models") or [])
+        active_name = "external-compatible"
+    else:
+        models = []
+        active_name = "clinical-rules-engine"
+
+    ocr_engine = detect_local_ocr_engine()
     return HealthStatusResponse(
         status="ok",
         ollama_available=ollama_available,
         ollama_url=ollama.base_url,
         available_models=models,
-        active_adapter=adapter.name,
+        active_adapter=active_name,
+        default_timeout_seconds=ollama.default_timeout,
         pdf_extraction_available=True,
-        ocr_available=bool(shutil.which("tesseract")),
+        ocr_available=bool(ocr_engine),
+        ocr_engine=ocr_engine,
+        provider_registry=providers_meta,
     )
 
 
@@ -181,7 +205,7 @@ async def medical_chat(req: MedicalChatRequest, request: Request) -> MedicalChat
         for a in raw_anatomy
     ]
 
-    # 4. Generate reply via Ollama if running, otherwise structured progressive clinical rules
+    # 4. Authoritative Clinical Rules First + Optional Grounded Local LLM Explanation
     legacy_safety = SafetyAssessment(
         urgency=triage.legacy_urgency,
         triage_tier=triage.tier,
@@ -194,10 +218,56 @@ async def medical_chat(req: MedicalChatRequest, request: Request) -> MedicalChat
         safety_note=triage.safety_note,
     )
 
-    adapter, _, ollama_available = await select_active_adapter()
-    if ollama_available:
+    rules_reply, rules_model, rules_provider = _compose_progressive_clinical_reply(
+        req=req,
+        state=state,
+        triage=triage,
+        missing_questions=missing_questions,
+        docs=docs,
+        region_label=region_label,
+        linked_anatomy=linked_anatomy,
+    )
+
+    deterministic_rules_summary = {
+        "triage_tier": triage.tier,
+        "triage_label": triage.tier_label,
+        "emergency_detected": triage.emergency_detected,
+        "triggered_rules": triage.triggered_rules,
+        "blocked_autonomous_action": triage.blocked_autonomous_action,
+        "anatomy_region": region_label,
+        "answered_slots": {
+            "symptoms": state.positive_symptoms,
+            "duration": state.duration,
+            "temperature": state.temperature,
+            "severity": state.severity,
+        },
+    }
+
+    reply_text = rules_reply
+    model_used = rules_model
+    provider_used = rules_provider
+    model_generated_explanation: str | None = None
+    inference_status = "rules_fallback_ollama_offline"
+    fallback_reason: str | None = None
+    guardrail_audit: dict = {
+        "passed": True,
+        "interventions": [],
+        "false_reassurance_blocked": False,
+        "autonomous_claim_blocked": False,
+        "unsupported_citation_blocked": False,
+        "emergency_locked": triage.emergency_detected,
+    }
+
+    adapter, _, ollama_available = await select_active_adapter(req.preferred_provider)
+    if triage.emergency_detected:
+        inference_status = "rules_only_emergency_locked"
+        fallback_reason = "Emergency red flag locked to deterministic clinical safety protocol; generative override blocked."
+    elif not req.use_llm or req.preferred_provider == "clinical-rules-engine":
+        inference_status = "rules_only_requested"
+        fallback_reason = "Deterministic clinical rules mode selected."
+    elif adapter.name in ("ollama-local", "external-compatible") and (ollama_available or adapter.name == "external-compatible"):
         try:
-            reply_text, model_used = await adapter.generate_medical_reply(
+            raw_llm_text, llm_model = await adapter.generate_medical_reply(
                 message=req.message,
                 audience_mode=req.audience_mode,
                 context=merged_ctx,
@@ -205,28 +275,39 @@ async def medical_chat(req: MedicalChatRequest, request: Request) -> MedicalChat
                 docs=docs,
                 safety=legacy_safety,
                 preferred_model=req.preferred_model,
-            )
-            provider_used = adapter.name
-        except Exception:
-            reply_text, model_used, provider_used = _compose_progressive_clinical_reply(
-                req=req,
-                state=state,
-                triage=triage,
+                timeout_seconds=req.timeout_seconds,
+                intake_summary={
+                    "Symptoms": ", ".join(state.positive_symptoms),
+                    "Duration": state.duration,
+                    "Temperature": state.temperature,
+                    "Severity": state.severity,
+                    "Pertinent Negatives": "; ".join(state.negative_findings),
+                },
                 missing_questions=missing_questions,
-                docs=docs,
-                region_label=region_label,
-                linked_anatomy=linked_anatomy,
             )
+            audit = verify_llm_output(
+                raw_llm_text,
+                triage_tier=triage.tier,
+                emergency_detected=triage.emergency_detected,
+                retrieved_doc_ids={c.id for c in citations},
+            )
+            model_generated_explanation = audit.safe_text
+            guardrail_audit = audit.to_dict()
+            model_used = llm_model
+            provider_used = adapter.name
+            inference_status = "hybrid_ollama" if adapter.name == "ollama-local" else f"hybrid_{adapter.name}"
+        except ProviderTimeoutError as exc:
+            inference_status = "rules_fallback_ollama_timeout"
+            fallback_reason = str(exc)
+        except ProviderUnavailableError as exc:
+            inference_status = "rules_fallback_ollama_offline"
+            fallback_reason = str(exc)
+        except Exception as exc:
+            inference_status = "rules_fallback_ollama_error"
+            fallback_reason = f"Local generative provider failed safely ({exc}); deterministic clinical rules active."
     else:
-        reply_text, model_used, provider_used = _compose_progressive_clinical_reply(
-            req=req,
-            state=state,
-            triage=triage,
-            missing_questions=missing_questions,
-            docs=docs,
-            region_label=region_label,
-            linked_anatomy=linked_anatomy,
-        )
+        inference_status = "rules_fallback_ollama_offline"
+        fallback_reason = "Ollama local runtime is not running or has no pulled models; deterministic clinical rules active."
 
     # 5. Structured Clinical Reasoning payload
     reasoning_dict = build_clinical_reasoning(
@@ -302,6 +383,11 @@ async def medical_chat(req: MedicalChatRequest, request: Request) -> MedicalChat
         clinical_reasoning=clinical_reasoning,
         provider_used=provider_used,
         model_used=model_used,
+        inference_status=inference_status,
+        fallback_reason=fallback_reason,
+        model_generated_explanation=model_generated_explanation,
+        deterministic_rules_summary=deterministic_rules_summary,
+        guardrail_audit=guardrail_audit,
     )
 
 
@@ -470,7 +556,8 @@ async def analyze_labs_endpoint(
 ):
     """Parses uploaded PDF/text/JSON/scanned lab reports without inventing missing ranges."""
     raw_text = (report_text or "").strip()
-    meta: dict = {"extraction_method": "pasted-text", "ocr_available": bool(shutil.which("tesseract"))}
+    ocr_engine = detect_local_ocr_engine()
+    meta: dict = {"extraction_method": "pasted-text", "ocr_available": bool(ocr_engine), "ocr_engine": ocr_engine}
 
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type and not raw_text:
@@ -511,7 +598,8 @@ async def analyze_document_endpoint(
 ):
     """Analyzes clinical notes, discharge summaries, prescriptions, preserving verbatim source quotes."""
     raw_text = (document_text or "").strip()
-    meta: dict = {"extraction_method": "pasted-text", "ocr_available": bool(shutil.which("tesseract"))}
+    ocr_engine = detect_local_ocr_engine()
+    meta: dict = {"extraction_method": "pasted-text", "ocr_available": bool(ocr_engine), "ocr_engine": ocr_engine}
 
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type and not raw_text:
@@ -635,3 +723,9 @@ async def doctor_copilot_endpoint(
             for a in anatomy_matches
         ],
     }
+
+
+@app.get("/api/ai/eval-summary")
+def clinical_eval_summary_endpoint():
+    """Clinician-reviewable safety, OCR, guardrail, and extraction accuracy benchmark."""
+    return run_clinical_evaluation()

@@ -239,9 +239,9 @@ def select_progressive_questions(state: ClinicalIntakeState, assistant_turns: in
 
 EMERGENCY_RULES: list[tuple[re.Pattern[str], str, str]] = [
     (
-        re.compile(r"\b(chest\s+pain|chest\s+tightness|chest\s+pressure)\b.*\b(breath|sweat|arm|jaw|nausea|dizzy|radiat)|\b(crushing\s+chest|heart\s+attack)\b", re.I),
+        re.compile(r"\b(chest\s+pain|chest\s+tightness|chest\s+pressure|squeezing\s+chest)\b.*\b(breath|sweat|clammy|arm|shoulder|jaw|nausea|dizzy|lightheaded|radiat)|\b(crushing\s+chest|heart\s+attack)\b|\b(epigastric|upper\s+stomach)\s+(?:pressure|tightness)\b.*\b(sweat|clammy|shortness\s+of\s+breath|jaw|arm)\b", re.I),
         "Cardiac-featured chest pain / ACS red flag",
-        "Chest pain or pressure with shortness of breath, sweating, dizziness, or arm/jaw radiation can signal a life-threatening heart or lung emergency.",
+        "Chest pressure or upper-body tightness with shortness of breath, sweating, clamminess, dizziness, or arm/jaw radiation can signal a life-threatening heart or lung emergency.",
     ),
     (
         re.compile(r"\b(can'?t\s+breathe|cannot\s+breathe|severe\s+shortness\s+of\s+breath|struggling\s+to\s+breathe|choking|blue\s+lips|gasping)\b", re.I),
@@ -249,9 +249,14 @@ EMERGENCY_RULES: list[tuple[re.Pattern[str], str, str]] = [
         "Severe difficulty breathing or inability to speak full sentences requires immediate emergency medical care.",
     ),
     (
-        re.compile(r"\b(face\s+droop|slurred\s+speech|one[- ]sided\s+weakness|sudden\s+numbness|worst\s+headache|thunderclap\s+headache|stroke|new\s+confusion)\b", re.I),
+        re.compile(r"\b(face\s+droop|slurred\s+speech|one[- ]sided\s+weakness|sudden\s+numbness|sudden\s+vision\s+loss|worst\s+headache|thunderclap\s+headache|stroke|new\s+confusion|confused\s+and\s+disoriented)\b", re.I),
         "Acute neurological / stroke red flag",
-        "Sudden facial drooping, slurred speech, one-sided weakness, new confusion, or thunderclap headache requires immediate emergency stroke/neurological evaluation.",
+        "Sudden facial drooping, slurred speech, one-sided weakness, sudden vision loss, new confusion, or thunderclap headache requires immediate emergency stroke/neurological evaluation.",
+    ),
+    (
+        re.compile(r"\b(fever|10[2-7](?:\.\d)?|high\s+temp)\b.*\b(confusion|confused|unresponsive|mottled|fainting|dizzy\s+when\s+standing|shivering\s+uncontrollably)\b|\b(confusion|confused)\b.*\b(fever|chills|10[2-7])\b", re.I),
+        "Sepsis / systemic hemodynamic red flag",
+        "Fever paired with new confusion, severe dizziness/fainting, or extreme chills can signal sepsis or severe systemic infection requiring emergency care.",
     ),
     (
         re.compile(r"\b(throat\s+swelling|tongue\s+swelling|lip\s+swelling|anaphylaxis|severe\s+allergic\s+reaction)\b", re.I),

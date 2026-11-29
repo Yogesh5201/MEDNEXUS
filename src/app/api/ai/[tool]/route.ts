@@ -10,6 +10,29 @@ const ALLOWED_TOOLS = new Set([
   'doctor-copilot',
 ]);
 
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ tool: string }> },
+) {
+  const { tool } = await context.params;
+  if (tool !== 'eval-summary') {
+    return NextResponse.json({ detail: 'Method not supported for this tool.' }, { status: 404 });
+  }
+  try {
+    const resp = await fetch(`${BACKEND_URL}/api/ai/eval-summary`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(30000),
+    });
+    const data = await resp.json();
+    return NextResponse.json(data, { status: resp.status });
+  } catch (err) {
+    return NextResponse.json(
+      { detail: err instanceof Error ? err.message : 'Evaluation endpoint unreachable.' },
+      { status: 503 },
+    );
+  }
+}
+
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ tool: string }> },

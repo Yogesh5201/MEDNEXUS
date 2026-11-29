@@ -19,6 +19,7 @@ class KnowledgeDocument:
     intake_questions: tuple[str, ...] = ()
     home_care_tips: tuple[str, ...] = ()
     red_flags: tuple[str, ...] = ()
+    url: str | None = None
 
 
 LOCAL_CORPUS: tuple[KnowledgeDocument, ...] = (
@@ -452,6 +453,83 @@ LOCAL_CORPUS: tuple[KnowledgeDocument, ...] = (
         red_flags=(
             "Any swelling of lips/tongue, hives, wheezing, or throat tightness after taking a medicine",
         ),
+        url="https://medlineplus.gov/drugreactions.html",
+    ),
+    KnowledgeDocument(
+        id="sepsis-redflags-reference",
+        title="Sepsis & High-Risk Infection Red Flags",
+        source="CDC / WHO Sepsis Educational Reference",
+        keywords=("sepsis", "confusion", "confused", "clammy", "shivering", "mottled", "fast breathing", "disoriented", "fainting", "high fever", "rigors"),
+        summary=(
+            "Sepsis occurs when the body's response to an infection injures its own tissues and organs. "
+            "New confusion, rapid breathing, clammy/sweaty skin, severe shivering, or extreme dizziness with fever require immediate emergency care."
+        ),
+        public_guidance=(
+            "When fever or infection occurs alongside confusion, extreme drowsiness, clammy skin, fast breathing, or dizziness when standing, "
+            "these are emergency warning signs of a serious systemic reaction (sepsis) that needs immediate hospital evaluation."
+        ),
+        professional_notes=(
+            "Evaluate qSOFA/SIRS parameters, altered mentation, lactate, blood cultures, capillary refill, and prompt empiric antimicrobial/fluid resuscitation protocols."
+        ),
+        differential_considerations=(
+            "Sepsis / bacteremia secondary to respiratory, urinary, abdominal, or cutaneous source",
+            "Severe systemic viral illness or toxic/drug-mediated hyperthermia",
+        ),
+        questions_for_doctor=(
+            "Are vital signs, blood counts, lactate, or cultures needed urgently to rule out severe systemic infection?",
+        ),
+        red_flags=(
+            "Confusion or difficulty waking up",
+            "Cold, clammy, pale, or mottled skin with fever or shaking chills",
+            "Fast breathing or fainting/lightheadedness when standing",
+        ),
+        url="https://www.cdc.gov/sepsis/about/index.html",
+    ),
+    KnowledgeDocument(
+        id="lab-reference-principles",
+        title="Laboratory Reference Intervals & Test Interpretation Principles",
+        source="MedlinePlus Laboratory Test Education",
+        keywords=("lab", "labs", "hba1c", "hemoglobin", "wbc", "ferritin", "creatinine", "tsh", "blood test", "reference range", "glucose", "cholesterol"),
+        summary=(
+            "Laboratory reference intervals vary by assay method, age, sex, and pregnancy/clinical baseline. "
+            "If a report omits a reference interval, a clinical system must never guess or invent normal cutoffs."
+        ),
+        public_guidance=(
+            "A single high or low lab mark does not confirm a disease by itself—hydrating, fasting status, stress, or lab-specific testing equipment affect ranges, "
+            "so doctors interpret trends over time alongside symptoms."
+        ),
+        professional_notes=(
+            "Compare serial values across consistent assays/units; avoid uncalibrated cross-lab cutoff assumptions when reference intervals are omitted."
+        ),
+        differential_considerations=(
+            "Pre-analytical variation vs true physiological shift requiring longitudinal confirmation",
+        ),
+        questions_for_doctor=(
+            "How does this result compare to my prior baseline using the same laboratory range?",
+        ),
+        url="https://medlineplus.gov/lab-tests/",
+    ),
+    KnowledgeDocument(
+        id="imaging-report-principles",
+        title="Diagnostic Radiology Modalities & Clinical Correlation",
+        source="MedlinePlus / RadiologyInfo Educational Guide",
+        keywords=("xray", "x-ray", "ct", "mri", "ultrasound", "radiology", "scan", "imaging", "steatosis", "consolidation", "effusion"),
+        summary=(
+            "Radiology reports summarize shadow/density, cross-sectional tissue, or acoustic findings that must be correlated with physical examination and clinical history."
+        ),
+        public_guidance=(
+            "Imaging terms like 'steatosis', 'thickening', or 'incidental cyst' often describe visual patterns on a scan—your ordering clinician connects those words with your actual symptoms."
+        ),
+        professional_notes=(
+            "Text summaries of radiology impressions cannot substitute for direct DICOM series inspection and formal radiologist sign-off."
+        ),
+        differential_considerations=(
+            "Incidental anatomical variant vs clinically active structural finding",
+        ),
+        questions_for_doctor=(
+            "Which findings in the radiologist impression require follow-up or repeat imaging?",
+        ),
+        url="https://medlineplus.gov/diagnosticimaging.html",
     ),
 )
 
@@ -462,7 +540,7 @@ def retrieve_evidence(
     history_text: str = "",
     top_k: int = 3,
 ) -> tuple[list[EvidenceCitation], list[KnowledgeDocument]]:
-    """Retrieve the most relevant clinical knowledge documents, weighting direct user symptom query highest."""
+    """Retrieve the most relevant grounded clinical knowledge documents without inventing external IDs."""
     q_low = query.lower()
     q_tokens = set(re.findall(r"[a-z0-9]+", q_low))
     ctx_low = " ".join(context_terms or []).lower()
@@ -474,7 +552,7 @@ def retrieve_evidence(
 
     for doc in LOCAL_CORPUS:
         q_hits = sum(1 for kw in doc.keywords if kw in q_tokens or (len(kw) > 4 and kw in q_low))
-        h_hits = sum(1 for kw in doc.keywords if kw in hist_tokens)
+        h_hits = sum(1 for kw in doc.keywords if kw in hist_tokens or (len(kw) > 4 and kw in hist_low))
         c_hits = sum(1 for kw in doc.keywords if kw in ctx_tokens)
         weighted = q_hits * 3.0 + h_hits * 1.2 + c_hits * 0.45
         if weighted > 0:
@@ -491,6 +569,8 @@ def retrieve_evidence(
             source=doc.source,
             summary=doc.summary,
             relevance_score=score,
+            evidence_type="Established Medical Knowledge",
+            url=doc.url,
         )
         for score, doc in selected
     ]
