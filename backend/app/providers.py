@@ -96,7 +96,7 @@ class OllamaAdapter(AIProviderAdapter):
     name = "ollama-local"
 
     def __init__(self) -> None:
-        self.base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+        self.base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
         self.default_model = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
 
     async def list_models(self) -> list[str]:

@@ -6,7 +6,7 @@ export async function GET() {
   try {
     const resp = await fetch(`${BACKEND_URL}/api/health`, {
       cache: 'no-store',
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(4500),
     });
     if (!resp.ok) {
       return NextResponse.json(
