@@ -40,7 +40,7 @@ REGION_PART_MAP: dict[str, tuple[str, list[str]]] = {
     ),
     "lower right abdomen": (
         "Right Lower Quadrant (RLQ) / Iliac Fossa",
-        ["FMA14542", "FMA14541", "FMA15572", "VH_F_right_ovary"],
+        ["FMA14542", "FMA15572", "VH_F_right_ovary"],
     ),
     "lower abdomen": (
         "Suprapubic / Lesser Pelvis",
@@ -52,7 +52,7 @@ REGION_PART_MAP: dict[str, tuple[str, list[str]]] = {
     ),
     "chest": (
         "Thoracic Cage & Mediastinum",
-        ["FMA7088", "FMA7195", "FMA7485", "FMA7131"],  # Heart, Lung, Sternum, Esophagus
+        ["FMA7274", "FMA7333", "FMA7487", "FMA7131"],  # Heart (wall), Lung lobe, Sternum body, Esophagus
     ),
     "back": (
         "Vertebral Column & Paraspinal / Renal Region",
@@ -68,7 +68,7 @@ REGION_PART_MAP: dict[str, tuple[str, list[str]]] = {
     ),
     "knee": (
         "Knee Joint & Extensor Compartment",
-        ["FMA24474", "FMA24476", "FMA24486"],
+        ["FMA24474", "FMA24477", "FMA24486"],
     ),
     "head": (
         "Cranial Vault & Cerebrum",

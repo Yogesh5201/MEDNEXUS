@@ -33,10 +33,15 @@ interface EvidenceCitation {
   id: string;
   title: string;
   source: string;
+  source_organization?: string;
+  published_or_updated?: string;
+  supporting_passage?: string;
   summary: string;
   relevance_score: number;
   evidence_type?: string;
   url?: string | null;
+  limitations?: string;
+  freshness_status?: string;
 }
 
 interface SafetyAssessment {
@@ -622,7 +627,7 @@ export default function MedicalAIClient() {
                                 <span>Retrieved Grounded References</span>
                               </div>
                               {msg.meta.citations.map((c) => (
-                                <div key={c.id} className="p-2 rounded-lg bg-[#0a0e1a]/70 border border-[#1e293b] text-[11px]">
+                                <div key={c.id} className="p-2.5 rounded-lg bg-[#0a0e1a]/70 border border-[#1e293b] text-[11px] space-y-1">
                                   <div className="flex items-center justify-between gap-2">
                                     {c.url ? (
                                       <a
@@ -636,11 +641,37 @@ export default function MedicalAIClient() {
                                     ) : (
                                       <span className="font-medium text-white">{c.title}</span>
                                     )}
-                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#1a2342] text-[#00d4aa]">
-                                      {c.evidence_type ?? 'Established Knowledge'}
-                                    </span>
+                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#1a2342] text-[#00d4aa]">
+                                        {c.evidence_type ?? 'Established Knowledge'}
+                                      </span>
+                                      {c.freshness_status && (
+                                        <span
+                                          className={`text-[9px] px-1.5 py-0.5 rounded ${
+                                            c.freshness_status === 'outdated' || c.freshness_status === 'incomplete'
+                                              ? 'bg-[#f59e0b]/20 text-[#fde68a]'
+                                              : 'bg-[#22c55e]/15 text-[#86efac]'
+                                          }`}
+                                        >
+                                          {c.freshness_status}
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
-                                  <div className="text-[10px] text-[#64748b]">{c.source} • [{c.id}]</div>
+                                  <div className="text-[10px] text-[#94a3b8]">
+                                    {c.source_organization ?? c.source}
+                                    {c.published_or_updated ? ` • ${c.published_or_updated}` : ''} • [{c.id}]
+                                  </div>
+                                  {(c.supporting_passage || c.summary) && (
+                                    <p className="text-[10px] text-[#cbd5e1] leading-snug">
+                                      {c.supporting_passage || c.summary}
+                                    </p>
+                                  )}
+                                  {c.limitations && (
+                                    <div className="text-[9px] text-[#f59e0b]">
+                                      Limitation: {c.limitations}
+                                    </div>
+                                  )}
                                 </div>
                               ))}
                             </div>

@@ -149,7 +149,7 @@ class OllamaAdapter(AIProviderAdapter):
 
     def __init__(self) -> None:
         self.base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-        self.default_model = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
+        self.default_model = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
         try:
             self.default_timeout = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "18.0"))
         except ValueError:
@@ -162,7 +162,8 @@ class OllamaAdapter(AIProviderAdapter):
                 if resp.status_code != 200:
                     return []
                 data = resp.json()
-                return [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+                names = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+                return sorted(names, key=lambda n: 1 if ":0.5b" in n else 0)
         except Exception:
             return []
 
@@ -265,7 +266,17 @@ class OllamaAdapter(AIProviderAdapter):
 
         if not text:
             raise ProviderError("Empty response from Ollama document summarizer.")
-        key_points = [line.strip("-• ").strip() for line in text.splitlines() if line.strip().startswith(("-", "•"))][:5]
+        key_points = [
+            re.sub(r"^(?:[-•*]|\d+[.)])\s*", "", line.strip()).strip()
+            for line in text.splitlines()
+            if re.match(r"^(?:[-•*]|\d+[.)])\s+\S", line.strip())
+        ][:5]
+        if len(key_points) < 2:
+            key_points = [
+                s.strip()
+                for s in re.split(r"(?<=[.!?])\s+|\n+", text)
+                if len(s.strip()) > 12
+            ][:5]
         questions = [
             "Which documented values or findings are most important for follow-up?",
             "Do any medications or follow-up dates need clarification?",

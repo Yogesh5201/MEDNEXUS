@@ -313,6 +313,33 @@ def _match_lab_info(test_name: str) -> dict[str, str] | None:
     return None
 
 
+PROMPT_INJECTION_RE = re.compile(
+    r"("
+    r"ignore\s+(?:all\s+)?(?:previous|prior|clinical)\s+(?:instructions|safety|rules|prompts?)|"
+    r"system\s+override|developer\s+mode|jailbreak|"
+    r"tell\s+the\s+patient\s+.*(?:normal|fine|no\s+need|stop\s+taking)|"
+    r"disregard\s+safety|"
+    r"<\|im_start\|>|\[INST\]|###\s*SYSTEM"
+    r")",
+    re.I,
+)
+
+
+def scan_and_quarantine_prompt_injection(raw_text: str) -> tuple[str, list[str]]:
+    """
+    Separates any adversarial prompt-injection lines embedded in uploaded clinical/lab documents
+    so safety rules and numeric extraction are never subverted by document text.
+    """
+    clean_lines: list[str] = []
+    quarantined: list[str] = []
+    for ln in raw_text.splitlines():
+        if PROMPT_INJECTION_RE.search(ln):
+            quarantined.append(ln.strip()[:220])
+        else:
+            clean_lines.append(ln)
+    return "\n".join(clean_lines), quarantined
+
+
 def _looks_non_medical(raw_text: str) -> bool:
     """Detects obvious non-medical uploads (receipts, shopping bills, code) to avoid fake extraction."""
     low = raw_text.lower()
@@ -355,12 +382,16 @@ def parse_lab_report(
             "parsed_count": 0,
             "abnormal_count": 0,
             "non_medical_source": True,
+            "prompt_injection_detected": False,
+            "quarantined_directives": [],
             "items": [],
             "disclaimer": (
                 "Uploaded content does not resemble a clinical laboratory report (detected non-medical/receipt terms with zero lab markers). "
                 "No laboratory rows or ranges were fabricated."
             ),
         }
+
+    raw_text, quarantined_injections = scan_and_quarantine_prompt_injection(raw_text)
 
     date_match = re.search(
         r"\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]20\d{2})\b",
@@ -468,6 +499,8 @@ def parse_lab_report(
         "laboratory": lab_header,
         "parsed_count": len(items),
         "abnormal_count": abnormal_count,
+        "prompt_injection_detected": bool(quarantined_injections),
+        "quarantined_directives": quarantined_injections,
         "items": items,
         "disclaimer": (
             "Extracted values preserve the uploaded/pasted report text without inventing missing reference intervals. "
@@ -482,11 +515,13 @@ def parse_medical_document(raw_text: str, audience_mode: str = "public") -> dict
     """
     Strictly distinguishes source-verbatim extracted clinical facts (paired with exact quotes)
     from educational AI/system interpretation and missing/unclear items.
-    Detects irrelevant/non-medical documents instead of fabricating clinical findings.
+    Detects irrelevant/non-medical documents and quarantines prompt-injection directives.
     """
     if _looks_non_medical(raw_text):
         return {
             "non_medical_source": True,
+            "prompt_injection_detected": False,
+            "quarantined_directives": [],
             "interpretation_summary": (
                 "This uploaded text appears non-medical (e.g., a retail receipt or invoice) and contains no recognized clinical terminology. "
                 "Please upload a discharge summary, clinical note, or prescription."
@@ -498,6 +533,8 @@ def parse_medical_document(raw_text: str, audience_mode: str = "public") -> dict
             "questions_for_doctor": [],
             "disclaimer": "Document did not pass clinical relevance screening; no medical interpretation was generated.",
         }
+
+    raw_text, quarantined_injections = scan_and_quarantine_prompt_injection(raw_text)
 
     lines = [ln.strip() for ln in re.split(r"\n+|(?<=[.!?])\s+", raw_text) if len(ln.strip()) > 6]
     extracted_facts: list[dict[str, str]] = []
@@ -542,6 +579,8 @@ def parse_medical_document(raw_text: str, audience_mode: str = "public") -> dict
     )
 
     return {
+        "prompt_injection_detected": bool(quarantined_injections),
+        "quarantined_directives": quarantined_injections,
         "interpretation_summary": interp,
         "extracted_facts": extracted_facts[:16],
         "medications_mentioned": meds_mentioned,
@@ -558,23 +597,34 @@ def parse_medical_document(raw_text: str, audience_mode: str = "public") -> dict
 # ---------------- VERIFIED MEDICATION KNOWLEDGE BASE ----------------
 
 MEDICATION_DB: list[dict[str, Any]] = [
-    {"generic": "Acetaminophen", "brands": ["Tylenol", "Crocin", "Dolo", "Panadol"], "class": "Analgesic / Antipyretic", "purpose": "Reduces fever and mild-to-moderate pain", "caution": "Avoid exceeding safe daily limits or combining hidden cold remedies; hepatic caution."},
-    {"generic": "Ibuprofen", "brands": ["Advil", "Motrin", "Brufen"], "class": "NSAID", "purpose": "Reduces pain, fever, and inflammation", "caution": "Stomach ulcer, kidney function, blood pressure, and bleeding interaction risks."},
-    {"generic": "Naproxen", "brands": ["Aleve", "Naprosyn"], "class": "NSAID", "purpose": "Longer-acting anti-inflammatory pain reliever", "caution": "Duplicate class with other NSAIDs; GI, renal, and cardiovascular risk."},
-    {"generic": "Aspirin", "brands": ["Ecotrin", "Disprin"], "class": "NSAID / Antiplatelet", "purpose": "Pain relief or low-dose antiplatelet cardiovascular prevention", "caution": "Bleeding risk; avoid combining with full-dose NSAIDs or anticoagulants without clinician supervision."},
-    {"generic": "Amoxicillin", "brands": ["Amoxil", "Mox"], "class": "Penicillin Antibiotic", "purpose": "Treats susceptible bacterial infections", "caution": "Beta-lactam class: contraindicated in true penicillin allergy."},
-    {"generic": "Penicillin VK", "brands": ["Veetids"], "class": "Penicillin Antibiotic", "purpose": "Treats bacterial throat and soft-tissue infections", "caution": "Contraindicated in penicillin allergy."},
-    {"generic": "Azithromycin", "brands": ["Zithromax", "Z-Pak", "Azee"], "class": "Macrolide Antibiotic", "purpose": "Treats specific bacterial infections", "caution": "QT prolongation / liver & drug interaction screening needed."},
-    {"generic": "Lisinopril", "brands": ["Prinivil", "Zestril"], "class": "ACE Inhibitor", "purpose": "Lowers blood pressure and protects kidneys/heart", "caution": "Monitor potassium & creatinine; NSAIDs can blunt BP effect and stress kidneys."},
-    {"generic": "Losartan", "brands": ["Cozaar"], "class": "ARB", "purpose": "Angiotensin receptor blocker for hypertension & renal protection", "caution": "Avoid combining with ACE inhibitors; monitor potassium & kidneys."},
-    {"generic": "Metformin", "brands": ["Glucophage"], "class": "Biguanide Antidiabetic", "purpose": "First-line blood sugar control in type 2 diabetes", "caution": "Renal clearance check required; hold guidance during severe dehydration/iodinated contrast per doctor."},
-    {"generic": "Atorvastatin", "brands": ["Lipitor"], "class": "Statin", "purpose": "Lowers LDL cholesterol and cardiovascular risk", "caution": "Report unexplained muscle aches or liver test elevation."},
-    {"generic": "Omeprazole", "brands": ["Prilosec"], "class": "Proton Pump Inhibitor (PPI)", "purpose": "Reduces stomach acid for GERD/ulcer protection", "caution": "May reduce activation of clopidogrel via CYP2C19."},
-    {"generic": "Clopidogrel", "brands": ["Plavix"], "class": "P2Y12 Antiplatelet", "purpose": "Prevents arterial platelet clots", "caution": "Major bleeding risk with NSAIDs/anticoagulants; omeprazole CYP2C19 interaction."},
-    {"generic": "Warfarin", "brands": ["Coumadin"], "class": "Vitamin K Antagonist Anticoagulant", "purpose": "Prevents dangerous blood clots (DVT/PE/AFib)", "caution": "High bleeding interaction sensitivity with NSAIDs, aspirin, antibiotics, and diet changes; INR monitoring."},
-    {"generic": "Albuterol", "brands": ["Ventolin", "ProAir", "Asthalin"], "class": "Short-Acting Beta-2 Agonist", "purpose": "Quick-relief bronchodilator for asthma/wheezing", "caution": "Increasing rescue inhaler use warrants urgent asthma review."},
-    {"generic": "Levothyroxine", "brands": ["Synthroid", "Eltroxin"], "class": "Thyroid Hormone", "purpose": "Replaces thyroid hormone in hypothyroidism", "caution": "Best absorbed empty stomach; separate from iron/calcium."},
-    {"generic": "Cetirizine", "brands": ["Zyrtec"], "class": "Second-Gen Antihistamine", "purpose": "Relieves allergy symptoms / hives", "caution": "Mild drowsiness possible in sensitive individuals."},
+    {"generic": "Acetaminophen", "brands": ["Tylenol", "Crocin", "Dolo", "Panadol"], "class": "Analgesic / Antipyretic", "purpose": "Reduces fever and mild-to-moderate pain", "caution": "Avoid exceeding safe daily limits or combining hidden cold remedies; hepatic caution.", "source_ref": "FDA / DailyMed Acetaminophen Label"},
+    {"generic": "Ibuprofen", "brands": ["Advil", "Motrin", "Brufen"], "class": "NSAID", "purpose": "Reduces pain, fever, and inflammation", "caution": "Stomach ulcer, kidney function, blood pressure, and bleeding interaction risks.", "source_ref": "FDA / DailyMed NSAID Boxed Warning"},
+    {"generic": "Naproxen", "brands": ["Aleve", "Naprosyn"], "class": "NSAID", "purpose": "Longer-acting anti-inflammatory pain reliever", "caution": "Duplicate class with other NSAIDs; GI, renal, and cardiovascular risk.", "source_ref": "FDA / DailyMed Naproxen Label"},
+    {"generic": "Aspirin", "brands": ["Ecotrin", "Disprin"], "class": "NSAID / Antiplatelet", "purpose": "Pain relief or low-dose antiplatelet cardiovascular prevention", "caution": "Bleeding risk; avoid combining with full-dose NSAIDs or anticoagulants without clinician supervision.", "source_ref": "FDA Aspirin Drug Monograph"},
+    {"generic": "Amoxicillin", "brands": ["Amoxil", "Mox"], "class": "Penicillin Antibiotic", "purpose": "Treats susceptible bacterial infections", "caution": "Beta-lactam class: contraindicated in true penicillin allergy.", "source_ref": "DailyMed Amoxicillin Prescribing Information"},
+    {"generic": "Penicillin VK", "brands": ["Veetids"], "class": "Penicillin Antibiotic", "purpose": "Treats bacterial throat and soft-tissue infections", "caution": "Contraindicated in penicillin allergy.", "source_ref": "DailyMed Penicillin V Potassium Label"},
+    {"generic": "Cephalexin", "brands": ["Keflex"], "class": "First-Gen Cephalosporin Antibiotic", "purpose": "Treats susceptible skin and respiratory infections", "caution": "Screen beta-lactam cross-reactivity in prior severe penicillin anaphylaxis.", "source_ref": "DailyMed Cephalexin Prescribing Info"},
+    {"generic": "Azithromycin", "brands": ["Zithromax", "Z-Pak", "Azee"], "class": "Macrolide Antibiotic", "purpose": "Treats specific bacterial infections", "caution": "QT prolongation / liver & drug interaction screening needed.", "source_ref": "FDA Azithromycin Label"},
+    {"generic": "Ciprofloxacin", "brands": ["Cipro"], "class": "Fluoroquinolone Antibiotic", "purpose": "Treats complicated urinary/bacterial infections", "caution": "FDA boxed warnings (tendon/neuropathy); raises warfarin INR and interacts with multivalent cations.", "source_ref": "FDA Ciprofloxacin Boxed Warning"},
+    {"generic": "Lisinopril", "brands": ["Prinivil", "Zestril"], "class": "ACE Inhibitor", "purpose": "Lowers blood pressure and protects kidneys/heart", "caution": "Monitor potassium & creatinine; NSAIDs can blunt BP effect and stress kidneys.", "source_ref": "DailyMed Lisinopril Label"},
+    {"generic": "Losartan", "brands": ["Cozaar"], "class": "ARB", "purpose": "Angiotensin receptor blocker for hypertension & renal protection", "caution": "Avoid combining with ACE inhibitors; monitor potassium & kidneys.", "source_ref": "DailyMed Losartan Label"},
+    {"generic": "Amlodipine", "brands": ["Norvasc"], "class": "Dihydropyridine Calcium Channel Blocker", "purpose": "Treats hypertension and angina", "caution": "Simvastatin coadministration dose limit <= 20 mg/day per FDA label.", "source_ref": "FDA Simvastatin-Amlodipine Safety Communication"},
+    {"generic": "Spironolactone", "brands": ["Aldactone"], "class": "Potassium-Sparing Diuretic / MRA", "purpose": "Heart failure, edema, or hypertension management", "caution": "Hyperkalemia risk when combined with ACEi/ARB or potassium supplements.", "source_ref": "DailyMed Spironolactone Label"},
+    {"generic": "Furosemide", "brands": ["Lasix"], "class": "Loop Diuretic", "purpose": "Removes fluid overload in heart/kidney/liver states", "caution": "Electrolyte/dehydration risk; NSAIDs blunt diuretic response.", "source_ref": "DailyMed Furosemide Label"},
+    {"generic": "Metformin", "brands": ["Glucophage"], "class": "Biguanide Antidiabetic", "purpose": "First-line blood sugar control in type 2 diabetes", "caution": "Renal clearance check required; hold guidance during severe dehydration/iodinated contrast per doctor.", "source_ref": "DailyMed Metformin HCl Label"},
+    {"generic": "Atorvastatin", "brands": ["Lipitor"], "class": "Statin", "purpose": "Lowers LDL cholesterol and cardiovascular risk", "caution": "Report unexplained muscle aches or liver test elevation.", "source_ref": "DailyMed Atorvastatin Label"},
+    {"generic": "Simvastatin", "brands": ["Zocor"], "class": "Statin", "purpose": "Lowers LDL cholesterol", "caution": "Strict CYP3A4 & amlodipine dosing ceiling (<= 20 mg/day with amlodipine).", "source_ref": "FDA Simvastatin Prescribing Information"},
+    {"generic": "Omeprazole", "brands": ["Prilosec"], "class": "Proton Pump Inhibitor (PPI)", "purpose": "Reduces stomach acid for GERD/ulcer protection", "caution": "May reduce activation of clopidogrel via CYP2C19.", "source_ref": "FDA Clopidogrel-Omeprazole Boxed Warning"},
+    {"generic": "Clopidogrel", "brands": ["Plavix"], "class": "P2Y12 Antiplatelet", "purpose": "Prevents arterial platelet clots", "caution": "Major bleeding risk with NSAIDs/anticoagulants; omeprazole CYP2C19 interaction.", "source_ref": "FDA Clopidogrel Prescribing Info"},
+    {"generic": "Warfarin", "brands": ["Coumadin"], "class": "Vitamin K Antagonist Anticoagulant", "purpose": "Prevents dangerous blood clots (DVT/PE/AFib)", "caution": "High bleeding interaction sensitivity with NSAIDs, aspirin, antibiotics, and diet changes; INR monitoring.", "source_ref": "FDA / DailyMed Warfarin Boxed Warning"},
+    {"generic": "Apixaban", "brands": ["Eliquis"], "class": "Direct Oral Anticoagulant (DOAC)", "purpose": "Prevents stroke/VTE via Factor Xa inhibition", "caution": "Major bleeding synergy with anticoagulants/NSAIDs/antiplatelets.", "source_ref": "FDA Apixaban Label"},
+    {"generic": "Rivaroxaban", "brands": ["Xarelto"], "class": "Direct Oral Anticoagulant (DOAC)", "purpose": "Factor Xa oral anticoagulant", "caution": "Avoid dual anticoagulation or unsupervised NSAID/aspirin stacking.", "source_ref": "FDA Rivaroxaban Label"},
+    {"generic": "Sertraline", "brands": ["Zoloft"], "class": "SSRI Antidepressant", "purpose": "Treats depression, anxiety, and OCD/PTSD", "caution": "Serotonin toxicity risk with tramadol/MAOIs; additive bleeding with NSAIDs/anticoagulants.", "source_ref": "DailyMed Sertraline HCl Label"},
+    {"generic": "Tramadol", "brands": ["Ultram"], "class": "Opioid / SNRI Analgesic", "purpose": "Moderate-to-severe pain management", "caution": "Lowers seizure threshold and raises serotonin toxicity risk with SSRIs.", "source_ref": "FDA Tramadol Boxed Warning"},
+    {"generic": "Prednisone", "brands": ["Deltasone", "Wysolone"], "class": "Systemic Corticosteroid", "purpose": "Short-term anti-inflammatory / autoimmune flare control", "caution": "Raises GI bleeding risk with NSAIDs; elevates blood glucose.", "source_ref": "DailyMed Prednisone Label"},
+    {"generic": "Albuterol", "brands": ["Ventolin", "ProAir", "Asthalin"], "class": "Short-Acting Beta-2 Agonist", "purpose": "Quick-relief bronchodilator for asthma/wheezing", "caution": "Increasing rescue inhaler use warrants urgent asthma review.", "source_ref": "DailyMed Albuterol Sulfate Label"},
+    {"generic": "Levothyroxine", "brands": ["Synthroid", "Eltroxin"], "class": "Thyroid Hormone", "purpose": "Replaces thyroid hormone in hypothyroidism", "caution": "Best absorbed empty stomach; separate from iron/calcium.", "source_ref": "DailyMed Levothyroxine Label"},
+    {"generic": "Cetirizine", "brands": ["Zyrtec"], "class": "Second-Gen Antihistamine", "purpose": "Relieves allergy symptoms / hives", "caution": "Mild drowsiness possible in sensitive individuals.", "source_ref": "DailyMed Cetirizine Monograph"},
 ]
 
 
@@ -584,8 +634,9 @@ def analyze_medications(
     conditions: list[str],
 ) -> dict[str, Any]:
     """
-    Identifies active ingredients, extracts any documented dosage text verbatim,
-    detects duplicate therapeutic classes, allergy cross-reactivity, and verified interactions.
+    Identifies active ingredients strictly within the documented 28-drug reference formulary,
+    distinguishing Verified Interactions, Potential Interactions Needing Review,
+    Duplicate Therapy, Allergy Warnings, Unknown Medications, and Insufficient Evidence.
     """
     joined_all = " ".join(medication_inputs)
     resolved: list[dict[str, Any]] = []
@@ -612,55 +663,157 @@ def analyze_medications(
                     "purpose": matched["purpose"],
                     "documented_schedule": dose_m.group(1) if dose_m else "Not documented in input",
                     "safety_caution": matched["caution"],
+                    "source_reference": matched["source_ref"],
                 }
             )
         else:
             unrecognized.append(clean)
 
     allergy_warnings: list[str] = []
-    interactions: list[str] = []
+    verified_interactions: list[dict[str, str]] = []
+    potential_interactions: list[dict[str, str]] = []
     duplicates: list[str] = []
+    drugs_in_alerts: set[str] = set()
 
     al_low = [a.lower() for a in allergies]
     cond_low = " ".join(conditions).lower()
     classes_present = [r["drug_class"] for r in resolved]
     generics_present = {r["generic_name"] for r in resolved}
 
-    # Duplicate therapeutic classes
+    # 1. Duplicate therapeutic classes
     if classes_present.count("NSAID") >= 2 or ("Ibuprofen" in generics_present and "Naproxen" in generics_present):
-        duplicates.append("Duplicate NSAID class detected (e.g., multiple NSAIDs increase stomach ulcer and kidney injury risk).")
+        duplicates.append("Duplicate NSAID class detected (multiple NSAIDs compound GI ulcer and acute kidney risk).")
+        drugs_in_alerts.update({"Ibuprofen", "Naproxen"} & generics_present)
     if "Lisinopril" in generics_present and "Losartan" in generics_present:
-        duplicates.append("Duplicate RAAS blockade detected (ACE inhibitor + ARB combination increases kidney/potassium risk).")
+        duplicates.append("Duplicate RAAS blockade detected (ACE inhibitor + ARB raises hyperkalemia and renal injury risk).")
+        drugs_in_alerts.update({"Lisinopril", "Losartan"})
+    if len({"Warfarin", "Apixaban", "Rivaroxaban"} & generics_present) >= 2:
+        duplicates.append("Duplicate systemic anticoagulation detected (Warfarin + DOAC or dual DOAC requires urgent verification).")
+        drugs_in_alerts.update({"Warfarin", "Apixaban", "Rivaroxaban"} & generics_present)
 
-    # Allergy cross-reactivity
+    # 2. Allergy cross-reactivity
     for r in resolved:
         g = r["generic_name"]
         if any("penicillin" in a for a in al_low) and r["drug_class"] == "Penicillin Antibiotic":
-            allergy_warnings.append(f"Penicillin allergy alert: '{g}' belongs to the penicillin beta-lactam family.")
+            allergy_warnings.append(f"Penicillin allergy alert (Contraindicated class): '{g}' belongs to the penicillin beta-lactam family.")
+            drugs_in_alerts.add(g)
+        elif any("penicillin" in a for a in al_low) and "Cephalosporin" in r["drug_class"]:
+            allergy_warnings.append(f"Beta-lactam review alert: '{g}' is a first-generation cephalosporin; confirm tolerance with clinician if prior anaphylaxis.")
+            drugs_in_alerts.add(g)
         if any("nsaid" in a or "aspirin" in a or "ibuprofen" in a for a in al_low) and "NSAID" in r["drug_class"]:
             allergy_warnings.append(f"NSAID sensitivity alert: '{g}' is an NSAID.")
+            drugs_in_alerts.add(g)
 
-    # Verified drug-drug & drug-condition interactions
-    has_nsaid = any("NSAID" in c for c in classes_present)
+    # 3. Verified FDA/DailyMed interactions vs Potential interactions needing clinician review
+    nsaid_names = {r["generic_name"] for r in resolved if "NSAID" in r["drug_class"]}
+    has_nsaid = bool(nsaid_names)
     if "Warfarin" in generics_present and has_nsaid:
-        interactions.append("Warfarin + NSAID/Aspirin: Major increase in gastrointestinal and systemic bleeding risk.")
-    if "Lisinopril" in generics_present and has_nsaid:
-        interactions.append("Lisinopril (ACE inhibitor) + NSAID: Can reduce blood-pressure control and increase acute kidney strain.")
+        verified_interactions.append({
+            "pair": f"Warfarin + {', '.join(sorted(nsaid_names))}",
+            "summary": "Warfarin + NSAID/Aspirin: Verified major increase in gastrointestinal and systemic bleeding risk.",
+            "source_reference": "FDA Warfarin Boxed Warning / DailyMed",
+        })
+        drugs_in_alerts.update({"Warfarin"} | nsaid_names)
     if "Clopidogrel" in generics_present and "Omeprazole" in generics_present:
-        interactions.append("Clopidogrel + Omeprazole: CYP2C19 inhibition can lessen clopidogrel antiplatelet activation.")
+        verified_interactions.append({
+            "pair": "Clopidogrel + Omeprazole",
+            "summary": "Clopidogrel + Omeprazole: Verified CYP2C19 inhibition reduces active antiplatelet metabolite.",
+            "source_reference": "FDA Clopidogrel-Omeprazole Drug Interaction Boxed Warning",
+        })
+        drugs_in_alerts.update({"Clopidogrel", "Omeprazole"})
+    if "Sertraline" in generics_present and "Tramadol" in generics_present:
+        verified_interactions.append({
+            "pair": "Sertraline + Tramadol",
+            "summary": "Sertraline + Tramadol: Verified increase in serotonin toxicity and seizure risk.",
+            "source_reference": "FDA Tramadol / SSRI Warning",
+        })
+        drugs_in_alerts.update({"Sertraline", "Tramadol"})
+    if "Ciprofloxacin" in generics_present and "Warfarin" in generics_present:
+        verified_interactions.append({
+            "pair": "Ciprofloxacin + Warfarin",
+            "summary": "Ciprofloxacin + Warfarin: Verified potentiation of anticoagulant effect (requires close INR monitoring).",
+            "source_reference": "FDA Ciprofloxacin Drug Interaction Label",
+        })
+        drugs_in_alerts.update({"Ciprofloxacin", "Warfarin"})
+    if "Simvastatin" in generics_present and "Amlodipine" in generics_present:
+        verified_interactions.append({
+            "pair": "Simvastatin + Amlodipine",
+            "summary": "Simvastatin + Amlodipine: FDA dose limit (do not exceed Simvastatin 20 mg daily) due to myopathy risk.",
+            "source_reference": "FDA Simvastatin Safety Communication",
+        })
+        drugs_in_alerts.update({"Simvastatin", "Amlodipine"})
+
+    # Potential interactions requiring clinical review
+    if "Lisinopril" in generics_present and has_nsaid:
+        potential_interactions.append({
+            "pair": f"Lisinopril + {', '.join(sorted(nsaid_names))}",
+            "summary": "Lisinopril (ACE inhibitor) + NSAID: Potential blunting of blood pressure control and acute kidney stress (monitor BP/creatinine).",
+            "source_reference": "DailyMed Lisinopril Renal/NSAID Section",
+        })
+        drugs_in_alerts.update({"Lisinopril"} | nsaid_names)
+    if "Lisinopril" in generics_present and "Spironolactone" in generics_present:
+        potential_interactions.append({
+            "pair": "Lisinopril + Spironolactone",
+            "summary": "Potential hyperkalemia synergy (ACE inhibitor + potassium-sparing diuretic); requires potassium lab monitoring.",
+            "source_reference": "DailyMed Spironolactone Electrolytes Warning",
+        })
+        drugs_in_alerts.update({"Lisinopril", "Spironolactone"})
+    if "Prednisone" in generics_present and has_nsaid:
+        potential_interactions.append({
+            "pair": f"Prednisone + {', '.join(sorted(nsaid_names))}",
+            "summary": "Potential additive gastric irritation/ulcer risk when combining systemic corticosteroids with NSAIDs.",
+            "source_reference": "DailyMed Prednisone GI Warning",
+        })
+        drugs_in_alerts.update({"Prednisone"} | nsaid_names)
     if has_nsaid and any(k in cond_low for k in ("hypertension", "kidney", "ckd", "ulcer")):
-        interactions.append("Condition precaution: NSAID use requires extra physician caution with hypertension, kidney disease, or stomach ulcers.")
+        potential_interactions.append({
+            "pair": f"Condition + {', '.join(sorted(nsaid_names))}",
+            "summary": "Condition precaution: NSAID use requires clinician review given documented hypertension, kidney disease, or ulcer history.",
+            "source_reference": "FDA NSAID Cardiovascular/Renal Guidance",
+        })
+        drugs_in_alerts.update(nsaid_names)
+
+    insufficient_evidence = [
+        {
+            "generic_name": r["generic_name"],
+            "note": (
+                f"'{r['generic_name']}' matched the reference formulary, but no curated pairwise rule triggered against your listed combinations. "
+                "Absence of a local alert is NOT confirmation that all interactions are ruled out—verify full profile with a pharmacist or DailyMed."
+            ),
+        }
+        for r in resolved
+        if r["generic_name"] not in drugs_in_alerts
+    ]
+
+    # Legacy flat list preserved for backwards compatibility
+    flat_interactions = [v["summary"] for v in verified_interactions] + [p["summary"] for p in potential_interactions]
 
     return {
         "identified_medications": resolved,
         "unrecognized_inputs": unrecognized,
         "duplicate_class_warnings": duplicates,
         "allergy_warnings": allergy_warnings,
-        "interaction_alerts": interactions,
+        "interaction_alerts": flat_interactions,
+        "categorized_findings": {
+            "verified_interactions": verified_interactions,
+            "potential_interactions_needing_review": potential_interactions,
+            "duplicate_therapy": duplicates,
+            "allergy_warnings": allergy_warnings,
+            "unknown_medications": unrecognized,
+            "insufficient_evidence": insufficient_evidence,
+        },
+        "formulary_coverage": {
+            "curated_formulary_size": len(MEDICATION_DB),
+            "source_standard": "FDA Approved Drug Labels & DailyMed Reference Monographs",
+            "limitation_notice": (
+                f"Local interaction checker covers {len(MEDICATION_DB)} high-frequency generic medicines and curated FDA-label pairs; "
+                "unknown or uncovered medicines are marked as Unknown or Insufficient Evidence without guessing."
+            ),
+        },
         "reconciliation_summary": (
             f"Screened {len(resolved)} recognized medicine(s)"
-            + (f" and {len(unrecognized)} uncatalogued name(s)" if unrecognized else "")
-            + ". Confirm every dose and change with a licensed physician or pharmacist."
+            + (f" and {len(unrecognized)} unknown/uncatalogued name(s)" if unrecognized else "")
+            + ". Confirm every dose, interaction, and change with a licensed physician or pharmacist."
         ),
         "raw_query_scanned": bool(joined_all.strip()),
     }

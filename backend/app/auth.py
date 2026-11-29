@@ -53,6 +53,7 @@ def get_current_user(authorization: str | None = Header(default=None)) -> UserPu
         expires_at = datetime.fromisoformat(row["expires_at"])
         if expires_at < datetime.now(timezone.utc):
             conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.commit()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Session expired. Please sign in again.",

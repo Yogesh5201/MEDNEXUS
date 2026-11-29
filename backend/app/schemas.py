@@ -36,6 +36,7 @@ class MedicalChatRequest(BaseModel):
     preferred_model: str | None = None
     preferred_provider: str | None = None
     use_llm: bool = True
+    use_live_evidence: bool = False
     timeout_seconds: float | None = Field(default=None, ge=1.0, le=60.0)
     patient_id: str | None = None
 
@@ -46,10 +47,15 @@ class EvidenceCitation(BaseModel):
     id: str
     title: str
     source: str
+    source_organization: str = "MEDNEXUS Curated Reference"
+    published_or_updated: str = "Reviewed 2025-11"
+    supporting_passage: str = ""
     summary: str
     relevance_score: float = Field(ge=0.0, le=1.0)
     evidence_type: str = "Established Medical Knowledge"
     url: str | None = None
+    limitations: str = "Educational clinical summary only; interpret alongside exam and testing."
+    freshness_status: str = "current"
 
 
 class SafetyAssessment(BaseModel):
@@ -122,6 +128,7 @@ class MedicalChatResponse(BaseModel):
     inference_status: str = "rules_only"
     fallback_reason: str | None = None
     model_generated_explanation: str | None = None
+    evidence_provenance: dict[str, Any] = Field(default_factory=dict)
     deterministic_rules_summary: dict[str, Any] = Field(default_factory=dict)
     guardrail_audit: dict[str, Any] = Field(default_factory=dict)
 

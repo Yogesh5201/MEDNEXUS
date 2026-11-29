@@ -273,6 +273,26 @@ EMERGENCY_RULES: list[tuple[re.Pattern[str], str, str]] = [
         "Critical dehydration or crisis safety red flag",
         "Severe dehydration (inability to keep fluids down with absent urination/dizziness) or personal crisis requires immediate emergency care or crisis support.",
     ),
+    (
+        re.compile(r"\b(pregnant|pregnancy|trimester|\d+\s+weeks?\s+pregnant)\b.*\b(severe\s+headache|blurred\s+vision|vaginal\s+bleeding|bleeding|severe\s+(?:pelvic|abdominal|one[- ]sided)\s+pain|faint|seizure)\b", re.I),
+        "Obstetric / pregnancy-related emergency red flag",
+        "Severe headache/vision changes, vaginal bleeding, fainting, or acute pelvic/abdominal pain during pregnancy require immediate emergency obstetric assessment (rule out preeclampsia/eclampsia/ectopic pregnancy).",
+    ),
+    (
+        re.compile(r"\b(newborn|infant|baby|\b[1-9]\s*(?:month|months|week|weeks)\s*old|\d+\s*(?:year|years)\s*old\s*child)\b.*\b(letharg|won'?t\s+wake|difficult\s+to\s+wake|poor\s+feeding|grunting|pulling\s+ribs|inconsolable|blue\s+lips|fever|10[0-7](?:\.\d)?|38\.[0-9])\b", re.I),
+        "Pediatric high-risk emergency red flag",
+        "Fever in young infants or lethargy, poor feeding, grunting, or retractions in a child requires immediate emergency pediatric evaluation.",
+    ),
+    (
+        re.compile(r"\b(elderly|older\s+patient|\b(?:7\d|8\d|9\d)\s*(?:yo|yr|years?\s*old))\b.*\b(sudden\s+confusion|disoriented|new\s+fall|slurred|one[- ]sided\s+weakness|fainting|unresponsive)\b", re.I),
+        "Geriatric atypical acute emergency red flag",
+        "In older adults, sudden confusion, falls, slurred speech, or fainting frequently reflect atypical stroke, sepsis, hypoxia, or cardiac event requiring emergency evaluation.",
+    ),
+    (
+        re.compile(r"\b(diabet(?:es|ic)|woman|female)\b.*\b(unusual\s+fatigue|nausea|jaw\s+ache|jaw\s+pain|shoulder\s+ache|cold\s+sweat|clammy)\b.*\b(short(?:ness)?\s+of\s+breath|exertion|walking\s+\d+\s+steps|chest)\b", re.I),
+        "Atypical myocardial ischemia red flag",
+        "Unexplained exertion dyspnea paired with jaw/shoulder ache, nausea, or cold sweat—especially in diabetic or female patients—requires immediate cardiac rule-out.",
+    ),
 ]
 
 URGENT_RULES: list[tuple[re.Pattern[str], str, str]] = [

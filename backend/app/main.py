@@ -6,6 +6,7 @@ import shutil
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
+from .anatomy_audit import run_anatomy_catalog_audit
 from .anatomy_rag import find_anatomy_structures
 from .auth import get_current_user
 from .clinical_guardrails import verify_llm_output
@@ -26,6 +27,7 @@ from .clinical_triage import (
 )
 from .db import get_conn, write_audit_log
 from .evidence import retrieve_evidence
+from .evidence_intelligence import retrieve_traceable_evidence
 from .health_routes import _has_active_consent, router as health_router
 from .health_schemas import UserPublic
 from .imaging_routes import router as imaging_router
@@ -177,11 +179,12 @@ async def medical_chat(req: MedicalChatRequest, request: Request) -> MedicalChat
         *merged_ctx.pain_observations,
     ]
     history_text = " ".join(t.content for t in req.history[-4:])
-    base_citations, docs = retrieve_evidence(
+    base_citations, docs, evidence_provenance = await retrieve_traceable_evidence(
         req.message,
         context_terms=context_terms,
         history_text=history_text,
         top_k=3,
+        include_live_pubmed=req.use_live_evidence,
     )
     citations = [
         c.model_copy(
@@ -386,6 +389,7 @@ async def medical_chat(req: MedicalChatRequest, request: Request) -> MedicalChat
         inference_status=inference_status,
         fallback_reason=fallback_reason,
         model_generated_explanation=model_generated_explanation,
+        evidence_provenance=evidence_provenance,
         deterministic_rules_summary=deterministic_rules_summary,
         guardrail_audit=guardrail_audit,
     )
@@ -516,27 +520,27 @@ def _compose_progressive_clinical_reply(
 async def summarize_document(req: DocumentSummaryRequest) -> DocumentSummaryResponse:
     safety = evaluate_safety(req.document_text)
     parsed = parse_medical_document(req.document_text, req.audience_mode)
+    key_pts = [f"{f['category']}: {f['fact']}" for f in parsed["extracted_facts"][:6]]
     adapter, _, ollama_available = await select_active_adapter()
     if ollama_available:
         try:
-            summary, key_points, questions, model_used = await adapter.summarize_document(
+            summary, llm_key_points, questions, model_used = await adapter.summarize_document(
                 document_text=req.document_text,
                 audience_mode=req.audience_mode,
                 safety=safety,
             )
-            provider_used = adapter.name
+            merged_points = llm_key_points if len(llm_key_points) >= 2 else key_pts
             return DocumentSummaryResponse(
                 summary=summary,
-                key_points=key_points,
+                key_points=merged_points,
                 questions_for_doctor=questions,
                 safety=safety,
-                provider_used=provider_used,
+                provider_used=adapter.name,
                 model_used=model_used,
             )
         except Exception:
             pass
 
-    key_pts = [f"{f['category']}: {f['fact']}" for f in parsed["extracted_facts"][:6]]
     return DocumentSummaryResponse(
         summary=parsed["interpretation_summary"],
         key_points=key_pts,
@@ -729,3 +733,9 @@ async def doctor_copilot_endpoint(
 def clinical_eval_summary_endpoint():
     """Clinician-reviewable safety, OCR, guardrail, and extraction accuracy benchmark."""
     return run_clinical_evaluation()
+
+
+@app.get("/api/ai/anatomy-audit")
+def anatomy_catalog_audit_endpoint():
+    """Programmatic audit of all 1,065 catalog entries, GLB meshes, deep-links, and coverage gaps."""
+    return run_anatomy_catalog_audit()

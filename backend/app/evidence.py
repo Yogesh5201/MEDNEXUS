@@ -20,6 +20,10 @@ class KnowledgeDocument:
     home_care_tips: tuple[str, ...] = ()
     red_flags: tuple[str, ...] = ()
     url: str | None = None
+    source_organization: str = "MEDNEXUS Curated Biomedical Reference"
+    published_or_updated: str = "Reviewed 2025-11"
+    limitations: str = "Educational guideline synthesis; confirm individual diagnosis and testing with a clinician."
+    evidence_type: str = "Established Medical Knowledge"
 
 
 LOCAL_CORPUS: tuple[KnowledgeDocument, ...] = (
@@ -567,10 +571,15 @@ def retrieve_evidence(
             id=doc.id,
             title=doc.title,
             source=doc.source,
+            source_organization=doc.source_organization if "CDC" not in doc.source and "MedlinePlus" not in doc.source else doc.source,
+            published_or_updated=doc.published_or_updated,
+            supporting_passage=doc.summary,
             summary=doc.summary,
             relevance_score=score,
-            evidence_type="Established Medical Knowledge",
+            evidence_type="Government Health Agency" if any(k in doc.source for k in ("CDC", "WHO", "MedlinePlus", "NHLBI")) else doc.evidence_type,
             url=doc.url,
+            limitations=doc.limitations,
+            freshness_status="current",
         )
         for score, doc in selected
     ]

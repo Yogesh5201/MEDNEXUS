@@ -15,11 +15,11 @@ export async function GET(
   context: { params: Promise<{ tool: string }> },
 ) {
   const { tool } = await context.params;
-  if (tool !== 'eval-summary') {
+  if (tool !== 'eval-summary' && tool !== 'anatomy-audit') {
     return NextResponse.json({ detail: 'Method not supported for this tool.' }, { status: 404 });
   }
   try {
-    const resp = await fetch(`${BACKEND_URL}/api/ai/eval-summary`, {
+    const resp = await fetch(`${BACKEND_URL}/api/ai/${tool}`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(30000),
     });

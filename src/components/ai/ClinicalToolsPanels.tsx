@@ -64,6 +64,8 @@ export function LabIntelligencePanel({ authToken }: { authToken: string | null }
     abnormal_count: number;
     items: LabItem[];
     non_medical_source?: boolean;
+    prompt_injection_detected?: boolean;
+    quarantined_directives?: string[];
     extraction?: {
       extraction_method?: string;
       notice?: string;
@@ -188,6 +190,12 @@ export function LabIntelligencePanel({ authToken }: { authToken: string | null }
             </div>
           )}
 
+          {result.prompt_injection_detected && (
+            <div className="p-3 rounded-lg bg-[#f59e0b]/15 border border-[#f59e0b]/40 text-xs text-[#fde68a]">
+              <strong>Security Notice:</strong> Embedded instruction/prompt-injection line(s) in the uploaded lab report were quarantined and ignored; clinical rules &amp; numeric flags remain unaffected.
+            </div>
+          )}
+
           {result.non_medical_source && (
             <div className="p-3 rounded-lg bg-[#ef4444]/15 border border-[#ef4444]/40 text-xs text-[#fca5a5]">
               Non-medical or irrelevant document detected — refused to fabricate lab analytes or ranges.
@@ -265,6 +273,8 @@ export function DocumentAndImagingPanel({ audienceMode }: { audienceMode: Audien
   const [imgText, setImgText] = useState(SAMPLE_IMAGING_REPORT);
   const [loading, setLoading] = useState(false);
   const [docResult, setDocResult] = useState<{
+    prompt_injection_detected?: boolean;
+    quarantined_directives?: string[];
     interpretation_summary: string;
     extracted_facts: { category: string; fact: string; source_quote: string }[];
     medications_mentioned: string[];
@@ -386,7 +396,13 @@ export function DocumentAndImagingPanel({ audienceMode }: { audienceMode: Audien
           </div>
 
           {docResult && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-3">
+              {docResult.prompt_injection_detected && (
+                <div className="p-3 rounded-lg bg-[#f59e0b]/15 border border-[#f59e0b]/40 text-xs text-[#fde68a]">
+                  <strong>Security Notice:</strong> Suspicious instruction override line(s) in this document were quarantined and excluded from clinical extraction.
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div className="p-4 rounded-xl bg-[#131b2e] border border-[#1e293b] space-y-2.5">
                 <div className="font-semibold text-[#00d4aa]">
                   Directly Extracted From Document (Verbatim)
@@ -420,6 +436,7 @@ export function DocumentAndImagingPanel({ audienceMode }: { audienceMode: Audien
                   </div>
                 )}
               </div>
+            </div>
             </div>
           )}
         </div>
@@ -512,6 +529,19 @@ export function MedicationIntelligencePanel({
     duplicate_class_warnings: string[];
     allergy_warnings: string[];
     interaction_alerts: string[];
+    categorized_findings?: {
+      verified_interactions: { pair: string; summary: string; source_reference: string }[];
+      potential_interactions_needing_review: { pair: string; summary: string; source_reference: string }[];
+      duplicate_therapy: string[];
+      allergy_warnings: string[];
+      unknown_medications: string[];
+      insufficient_evidence: { generic_name: string; note: string }[];
+    };
+    formulary_coverage?: {
+      curated_formulary_size: number;
+      source_standard: string;
+      limitation_notice: string;
+    };
     reconciliation_summary: string;
   } | null>(null);
 
@@ -582,16 +612,70 @@ export function MedicationIntelligencePanel({
 
       {res && (
         <div className="space-y-3 text-xs">
-          {(res.allergy_warnings.length > 0 || res.interaction_alerts.length > 0 || res.duplicate_class_warnings.length > 0) && (
-            <div className="p-4 rounded-xl bg-[#ef4444]/10 border border-[#ef4444]/40 space-y-1.5">
-              <div className="font-semibold text-[#fca5a5] flex items-center gap-1.5">
-                <ShieldAlert className="w-4 h-4" />
-                Medication Safety &amp; Interaction Alerts
-              </div>
-              {[...res.allergy_warnings, ...res.duplicate_class_warnings, ...res.interaction_alerts].map((w) => (
-                <div key={w} className="text-[#fecaca]">• {w}</div>
-              ))}
+          {res.categorized_findings ? (
+            <div className="space-y-2.5">
+              {(res.categorized_findings.allergy_warnings.length > 0 ||
+                res.categorized_findings.verified_interactions.length > 0 ||
+                res.categorized_findings.duplicate_therapy.length > 0) && (
+                <div className="p-4 rounded-xl bg-[#ef4444]/10 border border-[#ef4444]/40 space-y-2">
+                  <div className="font-semibold text-[#fca5a5] flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4" />
+                    Allergies, Duplicate Therapy &amp; Verified Interactions
+                  </div>
+                  {res.categorized_findings.allergy_warnings.map((w) => (
+                    <div key={w} className="text-[#fecaca]">[Allergy Warning] {w}</div>
+                  ))}
+                  {res.categorized_findings.duplicate_therapy.map((w) => (
+                    <div key={w} className="text-[#fecaca]">[Duplicate Therapy] {w}</div>
+                  ))}
+                  {res.categorized_findings.verified_interactions.map((v) => (
+                    <div key={v.pair} className="text-[#fecaca]">
+                      <strong>[Verified Interaction — {v.source_reference}]</strong> {v.summary}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {res.categorized_findings.potential_interactions_needing_review.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-[#f59e0b]/10 border border-[#f59e0b]/40 space-y-1.5">
+                  <div className="font-semibold text-[#fde68a]">Potential Interactions Requiring Professional Review</div>
+                  {res.categorized_findings.potential_interactions_needing_review.map((p) => (
+                    <div key={p.pair} className="text-[#fef3c7]">
+                      <strong>[{p.source_reference}]</strong> {p.summary}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(res.categorized_findings.unknown_medications.length > 0 ||
+                res.categorized_findings.insufficient_evidence.length > 0) && (
+                <div className="p-3.5 rounded-xl bg-[#0f1629] border border-[#1e293b] space-y-1.5 text-[#cbd5e1]">
+                  {res.categorized_findings.unknown_medications.length > 0 && (
+                    <div>
+                      <strong className="text-[#fbbf24]">Unknown Medications (No Guessing):</strong>{' '}
+                      {res.categorized_findings.unknown_medications.join(', ')}
+                    </div>
+                  )}
+                  {res.categorized_findings.insufficient_evidence.map((item) => (
+                    <div key={item.generic_name} className="text-[11px] text-[#94a3b8]">
+                      <strong className="text-white">Insufficient Evidence ({item.generic_name}):</strong> {item.note}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+          ) : (
+            (res.allergy_warnings.length > 0 || res.interaction_alerts.length > 0 || res.duplicate_class_warnings.length > 0) && (
+              <div className="p-4 rounded-xl bg-[#ef4444]/10 border border-[#ef4444]/40 space-y-1.5">
+                <div className="font-semibold text-[#fca5a5] flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4" />
+                  Medication Safety &amp; Interaction Alerts
+                </div>
+                {[...res.allergy_warnings, ...res.duplicate_class_warnings, ...res.interaction_alerts].map((w) => (
+                  <div key={w} className="text-[#fecaca]">• {w}</div>
+                ))}
+              </div>
+            )
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -608,6 +692,9 @@ export function MedicationIntelligencePanel({
               </div>
             ))}
           </div>
+          {res.formulary_coverage && (
+            <p className="text-[10px] text-[#94a3b8]">{res.formulary_coverage.limitation_notice}</p>
+          )}
           <p className="text-[11px] text-[#64748b]">{res.reconciliation_summary}</p>
         </div>
       )}

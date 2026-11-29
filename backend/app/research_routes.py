@@ -56,8 +56,8 @@ CURATED_FALLBACK_ITEMS: list[ResearchResultItem] = [
         summary="Open biomedical literature examines left ventricular ejection fraction, coronary perfusion architecture, and valvular leaflets.",
         url="https://pubmed.ncbi.nlm.nih.gov/?term=ventricular+myocardial+anatomy",
         published_or_status="Reference Review",
-        anatomy_part_id="FMA7088",
-        anatomy_label="Heart",
+        anatomy_part_id="FMA7274",
+        anatomy_label="Heart (wall)",
         live=False,
     ),
     ResearchResultItem(
@@ -104,8 +104,8 @@ CURATED_FALLBACK_ITEMS: list[ResearchResultItem] = [
         summary="Involved in oxygen transport from the alveolar capillary bed of the lungs to systemic peripheral tissues.",
         url="https://www.uniprot.org/uniprotkb/P68871",
         published_or_status="Reviewed (Swiss-Prot)",
-        anatomy_part_id="FMA7195",
-        anatomy_label="Lung",
+        anatomy_part_id="FMA7333",
+        anatomy_label="Superior lobe of the right lung",
         live=False,
     ),
     ResearchResultItem(
@@ -128,9 +128,9 @@ def _guess_anatomy_link(text: str) -> tuple[str | None, str | None]:
     if any(k in low for k in ("uterus", "uterine", "endometri", "cervix", "ovary")):
         return "VH_F_body_of_uterus", "Body of uterus"
     if any(k in low for k in ("heart", "cardiac", "myocard", "coronary", "ventricle", "aorta")):
-        return "FMA7088", "Heart"
+        return "FMA7274", "Heart (wall)"
     if any(k in low for k in ("lung", "pulmon", "bronch", "respirat", "alveol", "hemoglobin")):
-        return "FMA7195", "Lung"
+        return "FMA7333", "Superior lobe of the right lung"
     if any(k in low for k in ("liver", "hepat", "biliary", "gallbladder")):
         return "FMA7197", "Liver"
     if any(k in low for k in ("kidney", "renal", "nephr", "ureter", "angiotensin")):
