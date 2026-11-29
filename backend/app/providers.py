@@ -266,82 +266,89 @@ class GroundedLocalAdapter(AIProviderAdapter):
         safety: SafetyAssessment,
         preferred_model: str | None = None,
     ) -> tuple[str, str]:
-        sections: list[str] = []
+        lines: list[str] = []
         low = message.lower()
 
         if safety.emergency_detected:
-            sections.append(
-                "**URGENT SAFETY NOTICE:** The symptoms you described include serious red-flag signs. Please seek emergency medical evaluation immediately or call your local emergency number right away—do not wait."
+            lines.append(
+                "**URGENT SAFETY TRIAGE — SEEK EMERGENCY CARE IMMEDIATELY**\n"
+                + "\n".join(f"• {w}" for w in safety.warnings)
             )
+            return "\n\n".join(lines), "mednexus-clinical-rules-v3"
 
         if safety.blocked_autonomous_action:
-            sections.append(
-                "Note on clinical safety: I cannot diagnose a condition or prescribe exact medication doses, because safe treatment requires an in-person exam and verified medical history. Let's walk through this like a structured doctor consultation so you know what to do and what questions to bring to care:"
+            lines.append(
+                "Note: I cannot provide a definitive medical diagnosis, prescribe medications, or tell you to stop a prescribed treatment. "
+                "Here is structured educational clinical guidance based on what you shared:"
             )
 
-        # Extract any temperature / duration clues to mirror attentive clinical listening
-        observed_clues: list[str] = []
-        temp_match = re.search(r"\b(9[6-9](?:\.\d)?|10[0-6](?:\.\d)?|3[6-9](?:\.\d)?|4[0-2](?:\.\d)?)\b", low)
-        if temp_match:
-            observed_clues.append(f"reported temperature {temp_match.group(1)}")
-        dur_match = re.search(r"\b(\d+\s*(?:hour|hours|hr|hrs|day|days|week|weeks)|yesterday|since morning|since last night)\b", low)
-        if dur_match:
-            observed_clues.append(f"duration ({dur_match.group(1)})")
+        # Distinguish Anatomy explanation requests ("explain pancreas") vs symptom consultations
+        is_anatomy_explain = bool(
+            re.search(r"\b(explain|what\s+is|function\s+of|anatomy\s+of|where\s+is)\b", low)
+            and not safety.warnings
+        )
+
+        gathered_parts: list[str] = []
+        temp_m = re.search(r"\b(9[6-9](?:\.\d)?|10[0-7](?:\.\d)?)\s*(?:°?\s*f|fahrenheit)?\b|\b(3[6-9](?:\.\d)?|4[0-2](?:\.\d)?)\s*(?:°?\s*c|celsius)\b", low)
+        if temp_m:
+            gathered_parts.append(f"temperature {temp_m.group(0).strip()}")
+        if history:
+            user_prior = [t.content for t in history if t.role == "user"]
+            if user_prior:
+                gathered_parts.append(f"prior turn context ({len(user_prior)} message(s))")
+        if context.conditions:
+            gathered_parts.append(f"conditions ({', '.join(context.conditions)})")
+        if context.medications:
+            gathered_parts.append(f"medications ({', '.join(context.medications)})")
+        if context.allergies:
+            gathered_parts.append(f"allergies ({', '.join(context.allergies)})")
+        if context.pain_observations:
+            gathered_parts.append(f"{len(context.pain_observations)} logged pain entry/entries")
 
         if docs:
             lead = docs[0]
-            clue_prefix = (
-                f"Thank you for sharing those details ({', '.join(observed_clues)}). "
-                if observed_clues
-                else ""
-            )
-            core_text = lead.public_guidance if audience_mode == "public" else lead.professional_notes
-            sections.append(f"**Clinical Assessment & Overview**\n{clue_prefix}{core_text}")
+            lead_text = lead.public_guidance if audience_mode == "public" else lead.professional_notes
+            lines.append(f"**1. Understanding Your Concern**\n{lead_text}")
+            if gathered_parts:
+                lines.append(f"**2. Information Gathered So Far**\n• " + ", ".join(gathered_parts))
 
-            if lead.intake_questions:
-                q_lines = "\n".join(f"{i}. {q}" for i, q in enumerate(lead.intake_questions[:4], 1))
-                sections.append(
-                    f"**Doctor's Follow-Up Questions (reply with what applies to help narrow context):**\n{q_lines}"
+            if not is_anatomy_explain and lead.intake_questions:
+                # Filter out questions already covered in conversation history
+                full_hist = " ".join([t.content for t in history if t.role == "user"] + [message]).lower()
+                filtered_q = [
+                    q for q in lead.intake_questions
+                    if not (
+                        ("highest measured temperature" in q.lower() and temp_m is not None)
+                        or ("how many hours or days" in q.lower() and re.search(r"\b\d+\s*(day|days|hour|hours|week)|yesterday|today\b", full_hist))
+                    )
+                ]
+                if filtered_q:
+                    lines.append(
+                        "**3. Progressive Intake Questions (Reply to Narrow Context)**\n"
+                        + "\n".join(f"{i}. {q}" for i, q in enumerate(filtered_q[:4], 1))
+                    )
+
+            if lead.home_care_tips and not is_anatomy_explain:
+                lines.append(
+                    "**4. Safe Next Steps & Self-Care Monitoring**\n"
+                    + "\n".join(f"• {t}" for t in lead.home_care_tips[:4])
                 )
 
-            if lead.home_care_tips:
-                care_lines = "\n".join(f"• {tip}" for tip in lead.home_care_tips[:4])
-                sections.append(f"**Practical Self-Care & Monitoring**\n{care_lines}")
-
-            if lead.red_flags and not safety.emergency_detected:
-                flag_lines = "\n".join(f"• {rf}" for rf in lead.red_flags[:4])
-                sections.append(f"**Seek Urgent Medical Care Immediately If You Notice:**\n{flag_lines}")
-
-            if len(docs) > 1 and docs[1].id != lead.id:
-                extra = docs[1]
-                sections.append(
-                    f"**Related Context ({extra.title})**\n"
-                    + (extra.public_guidance if audience_mode == "public" else extra.professional_notes)
+            if lead.red_flags:
+                lines.append(
+                    "**5. Warning Signs Requiring Immediate Medical Care**\n"
+                    + "\n".join(f"• {rf}" for rf in lead.red_flags[:4])
                 )
         else:
-            sections.append(
-                "**Doctor's Initial Intake**\n"
-                "I'd like to help think through your symptoms carefully. Could you share a little more clinical detail?\n"
-                "1. What is your main symptom right now (for example: fever, cough, headache, stomach pain, rash, or fatigue)?\n"
-                "2. When did it start, and is it constant or coming and going?\n"
-                "3. Are you noticing any temperature elevation, pain severity (1–10), or other symptoms?\n"
-                "4. What regular medicines or drug allergies do you have?"
+            lines.append(
+                "**1. Initial Clinical Intake**\n"
+                "To give structured, medically safe guidance, please share:\n"
+                "1. Your main symptom or health concern right now.\n"
+                "2. When it started and how intense it feels (1–10).\n"
+                "3. Any fever, shortness of breath, chest pain, medications, or allergies."
             )
 
-        # Reflect medication/allergy/pain context safely
-        ctx_notes: list[str] = []
-        if context.allergies:
-            ctx_notes.append(f"Allergies noted: {', '.join(context.allergies)} (always confirm safe alternatives before taking any medicine).")
-        if context.medications:
-            ctx_notes.append(f"Current medications: {', '.join(context.medications)}.")
-        if context.conditions:
-            ctx_notes.append(f"Existing conditions: {', '.join(context.conditions)}.")
-        if context.pain_observations:
-            ctx_notes.append(f"Pain log entries considered: {len(context.pain_observations)}.")
-        if ctx_notes:
-            sections.append("**Your Health Context:** " + " ".join(ctx_notes))
-
-        return "\n\n".join(sections), "mednexus-clinical-consult-v2"
+        return "\n\n".join(lines), "mednexus-clinical-rules-v3"
 
     async def summarize_document(
         self,
