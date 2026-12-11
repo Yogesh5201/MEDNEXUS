@@ -205,3 +205,9 @@ MedNexus/
     ├── components/                  # 3D WebGL anatomy viewer, Pain Map, Medical AI & Health UI
     └── store/                       # Zustand stores for 3D anatomy state & local Pain Log
 ```
+
+---
+
+## License
+
+Application code in this repository is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — Copyright (C) 2026 Yogesh Kumar. See [LICENSE](LICENSE). Bundled 3D anatomical assets (`public/models/anatomy/`) derive from open-source anatomical datasets (BodyParts3D `CC BY-SA 2.1 JP`, `niuxito/human-body` `CC BY-SA 4.0`, and NIH HuBMAP `CC BY 4.0`) as documented in [ATTRIBUTION.md](public/models/anatomy/ATTRIBUTION.md).
